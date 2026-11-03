@@ -48,11 +48,9 @@ pages consistent with it: sober, light/dark tokens, no frameworks.
   (harden + deploy). Live read-only Jira sync is "later, only if approved".
 
 ## Known issues to raise or fix next (user has not decided yet)
-1. **Jira export cap:** the user's export had exactly 10,000 tickets, which means Jira cut it
-   off. Advise exporting per project or by date (e.g. `updated >= -90d`). Proposed fix:
-   warn on the Data page when a file has exactly 1,000 or 10,000 tickets.
-2. **Stale preview:** after removing projects on the Data page, an open preview still says
-   "Replaces N tickets". Proposed fix: refresh or clear the preview after a removal.
+1. **Jira export cap:** FIXED (not yet committed). The preview warns when a file has exactly
+   1,000 or 10,000 tickets (`EXPORT_LIMITS` in `server/data-routes.js`).
+2. **Stale preview:** FIXED (not yet committed). An open preview re-runs after a project is removed.
 3. **Empty "Jira person" list:** it lists assignees from loaded tickets. It was empty because
    all projects had been removed and the real export was not imported yet. Not a bug.
 

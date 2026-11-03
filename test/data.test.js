@@ -114,3 +114,16 @@ test("admin can remove a project; unknown project is a 404", () => withServer(as
   assert.equal(conn.prepare("SELECT COUNT(*) AS n FROM issues WHERE project_key = 'PROF'").get().n, 0);
   assert.equal((await call("/api/data/projects/NOPE", { method: "DELETE", cookie: boss, body: {} })).status, 404);
 }));
+
+test("preview warns when a file has exactly Jira's export limit of tickets", () => withServer(async ({ call, login }) => {
+  const boss = await login("boss@x.com");
+  const csv = n => "Issue key,Summary,Status,Created\n" +
+    Array.from({ length: n }, (_, i) => `BIG-${i + 1},t,To Do,1/Nov/26 9:00 AM`).join("\n") + "\n";
+  const preview = async n => (await call("/api/data/import/preview",
+    { method: "POST", cookie: boss, body: { filename: "big.csv", text: csv(n) } })).json();
+  assert.equal((await preview(1000)).exportLimit, 1000);
+  assert.equal((await preview(999)).exportLimit, null);
+  assert.equal((await preview(10000)).exportLimit, 10000);
+  assert.equal((await call("/api/data/import/preview", { method: "POST", cookie: boss,
+    body: { filename: "s.csv", text: SAMPLE } }).then(r => r.json())).exportLimit, null);
+}));

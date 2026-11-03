@@ -7,6 +7,9 @@ const { saveData, summary, previewData, removeProjects, DataError } = require(".
 
 const MAX_MB = 50;        // upload size after unused columns are removed
 const MAX_FILE_MB = 500;  // size of the file the admin picks, checked in the browser
+// Jira stops a CSV export at 1,000 tickets (current fields) or 10,000 (all fields / some sites),
+// so a file with exactly that many tickets is almost certainly missing some
+const EXPORT_LIMITS = [1000, 10000];
 
 function dataRoutes(conn) {
   const api = express.Router();
@@ -28,6 +31,7 @@ function dataRoutes(conn) {
     res.json({
       projects: previewData(conn, data),
       tickets: data.issues.length,
+      exportLimit: EXPORT_LIMITS.includes(data.issues.length) ? data.issues.length : null,
       warnings: data.warnings.slice(0, 50),
       moreWarnings: Math.max(0, data.warnings.length - 50),
     });
@@ -60,4 +64,4 @@ function dataRoutes(conn) {
   return api;
 }
 
-module.exports = { dataRoutes, MAX_MB, MAX_FILE_MB };
+module.exports = { dataRoutes, MAX_MB, MAX_FILE_MB, EXPORT_LIMITS };
