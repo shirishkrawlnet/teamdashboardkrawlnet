@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Team Status Data</title>
+<link rel="stylesheet" href="/app.css">
+<style>
+.drop { border: 2px dashed var(--border); border-radius: 10px; padding: 26px 16px; text-align: center; color: var(--text-2); cursor: pointer; }
+.drop:hover, .drop.over { border-color: var(--accent); background: var(--surface-2); }
+.drop b { color: var(--accent); }
+.drop input { display: none; }
+.how { margin: 12px 0 0; padding-left: 18px; color: var(--text-2); font-size: 13px; line-height: 1.7; }
+#preview { margin-top: 16px; }
+.warn { color: var(--bad); }
+.replace { font-size: 12px; }
+td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+.row-btns { display: flex; gap: 10px; margin-top: 14px; }
+.src { font-size: 11px; border-radius: 999px; padding: 1px 8px; border: 1px solid var(--border); }
+.src.fake { color: var(--muted); }
+.src.csv { color: var(--accent); border-color: var(--accent); }
+details { margin-top: 10px; font-size: 13px; }
+details ul { margin: 6px 0 0; padding-left: 18px; color: var(--text-2); }
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <h1>Data</h1>
+    <nav class="nav"><span class="me" id="me"></span><a href="/">Dashboard</a><a href="/users">Users</a>
+      <a href="/account">My account</a><button class="link" id="logout">Log out</button></nav>
+  </div>
+</header>
+<main>
+  <section class="card">
+    <h2>Upload a Jira CSV export</h2>
+    <div class="msg" id="up-msg" role="alert"></div>
+    <label class="drop" id="drop">
+      <input type="file" id="file" accept=".csv,text/csv">
+      <div><b>Choose a CSV file</b> or drag it here</div>
+      <div class="muted" style="font-size:12px;margin-top:4px" id="limit"></div>
+    </label>
+    <ol class="how">
+      <li>In Jira, open <b>Filters → View all issues</b> and search, for example <code>project = PROF</code>.</li>
+      <li>Click <b>Export → Export CSV (all fields)</b>.</li>
+      <li>Upload the file here. Columns the app does not use (descriptions, custom fields, attachments…) are removed
+        in your browser first, so big exports are fine. You will see a preview; nothing is saved until you click <b>Import</b>.</li>
+    </ol>
+    <div id="preview"></div>
+  </section>
+
+  <section class="card">
+    <h2>Loaded projects <small id="count"></small></h2>
+    <div class="msg" id="list-msg" role="alert"></div>
+    <div class="scroll"><table id="list"></table></div>
+    <p class="muted" style="font-size:12px;margin:12px 0 0">Importing a project again replaces its old data.
+      Removing a project deletes its tickets from this app only; nothing in Jira is changed.</p>
+  </section>
+</main>
+<script src="/csv-trim.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const say = (id, text, ok) => { $(id).textContent = text; $(id).className = "msg " + (ok ? "good" : "bad"); };
+const when = ts => ts ? new Date(ts).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "–";
+const SOURCE = { fake: "fake data", csv: "CSV upload", jira: "Jira" };
+let maxMb = 50, maxFileMb = 500, columns = [], upload = null;
+const mb = bytes => `${(bytes / 1048576).toFixed(1)} MB`;
+
+async function api(method, url, body) {
+  const res = await fetch(url, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body && JSON.stringify(body) });
+  if (res.status === 401) { location.href = "/login?next=/data"; throw new Error("Please log in"); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Server error ${res.status}`);
+  return data;
+}
+
+async function loadProjects() {
+  const data = await api("GET", "/api/data/projects");
+  const { projects } = data;
+  ({ maxMb, maxFileMb, columns } = data);
+  $("limit").textContent = `Jira CSV export, up to ${maxFileMb} MB`;
+  $("count").textContent = `${projects.length} project${projects.length === 1 ? "" : "s"}`;
+  $("list").innerHTML = projects.length ? `<thead><tr><th>Project</th><th>Source</th><th class="n">Tickets</th><th class="n">Open</th>
+      <th class="n">Comments</th><th class="n">Work logs</th><th>Loaded</th><th></th></tr></thead><tbody>` +
+    projects.map(p => `<tr><td><b>${esc(p.key)}</b> <span class="muted">${esc(p.name)}</span></td>
+      <td><span class="src ${esc(p.source)}">${esc(SOURCE[p.source] || p.source)}</span></td>
+      <td class="n">${p.issues}</td><td class="n">${p.open}</td><td class="n">${p.comments}</td><td class="n">${p.worklogs}</td>
+      <td class="muted">${when(p.loadedAt)}</td>
+      <td><button class="link" data-remove="${esc(p.key)}">Remove</button></td></tr>`).join("") + "</tbody>"
+    : `<tbody><tr><td class="muted">Nothing loaded yet. Upload a CSV above.</td></tr></tbody>`;
+}
+
+async function pick(file) {
+  $("preview").innerHTML = "";
+  $("up-msg").className = "msg";
+  $("up-msg").textContent = "";
+  upload = null;
+  if (!file) return;
+  if (!/\.csv$/i.test(file.name)) return say("up-msg", "Please choose a .csv file (Jira: Export → Export CSV).");
+  if (file.size > maxFileMb * 1048576) return say("up-msg", `The file is too big (${mb(file.size)}, max ${maxFileMb} MB). Export fewer tickets, for example one project at a time.`);
+  say("up-msg", `Reading ${file.name} (${mb(file.size)})…`, true);
+  try {
+    // Let the message paint before the browser is busy trimming a big file
+    await new Promise(r => setTimeout(r, 30));
+    const trimmed = trimCsv(await file.text(), columns);
+    if (!trimmed.kept) throw new Error("This does not look like a Jira CSV export (none of the expected columns, like Issue key or Status, were found).");
+    const size = new Blob([trimmed.text]).size;
+    if (size > maxMb * 1048576) {
+      throw new Error(`Even after removing unused columns the file is ${mb(size)} (max ${maxMb} MB). ` +
+        "Export fewer tickets, for example add AND updated >= -90d to the Jira search, or export one project at a time.");
+    }
+    upload = { filename: file.name, text: trimmed.text, note:
+      `${mb(file.size)} file, kept ${trimmed.kept} of ${trimmed.total} columns (${mb(size)} uploaded)` };
+    say("up-msg", `Checking ${trimmed.rows} rows…`, true);
+    const p = await api("POST", "/api/data/import/preview", { filename: upload.filename, text: upload.text });
+    $("up-msg").className = "msg";
+    $("up-msg").textContent = "";
+    showPreview(p);
+  } catch (err) {
+    upload = null;
+    say("up-msg", err.message);
+  }
+}
+
+function showPreview(p) {
+  const replacing = p.projects.filter(x => x.replaces);
+  $("preview").innerHTML = `<h2>Preview: ${esc(upload.filename)} <small>${p.tickets} tickets, nothing saved yet</small></h2>
+    <p class="muted" style="font-size:12px;margin:-4px 0 10px">${esc(upload.note)}</p>
+    <div class="scroll"><table><thead><tr><th>Project</th><th class="n">Tickets</th><th class="n">Open</th><th class="n">People</th>
+      <th class="n">Comments</th><th class="n">Work logs</th><th>What happens</th></tr></thead><tbody>` +
+    p.projects.map(x => `<tr><td><b>${esc(x.key)}</b> <span class="muted">${esc(x.name)}</span></td>
+      <td class="n">${x.tickets}</td><td class="n">${x.open}</td><td class="n">${x.people}</td><td class="n">${x.comments}</td><td class="n">${x.worklogs}</td>
+      <td class="replace">${x.replaces ? `<span class="warn">Replaces ${x.replaces.tickets} tickets (${esc(SOURCE[x.replaces.source] || x.replaces.source)})</span>` : "New project"}</td></tr>`).join("") +
+    `</tbody></table></div>` +
+    (p.warnings.length ? `<details><summary class="warn">${p.warnings.length + p.moreWarnings} warning(s): some entries were skipped</summary>
+      <ul>${p.warnings.map(w => `<li>${esc(w)}</li>`).join("")}${p.moreWarnings ? `<li>…and ${p.moreWarnings} more</li>` : ""}</ul></details>` : "") +
+    `<div class="row-btns"><button class="btn" id="do-import">Import ${p.tickets} tickets</button>
+      <button class="btn plain" id="cancel">Cancel</button></div>`;
+  $("do-import").onclick = async e => {
+    if (replacing.length && !confirm(`This replaces the current data for ${replacing.map(x => x.key).join(", ")}. Continue?`)) return;
+    e.target.disabled = true;
+    try {
+      const r = await api("POST", "/api/data/import", { filename: upload.filename, text: upload.text });
+      $("preview").innerHTML = "";
+      $("file").value = "";
+      upload = null;
+      say("up-msg", `Imported ${r.imported} tickets (${r.projects.join(", ")}). The dashboard shows them now.`, true);
+      await loadProjects();
+    } catch (err) {
+      e.target.disabled = false;
+      say("up-msg", err.message);
+    }
+  };
+  $("cancel").onclick = () => { $("file").value = ""; pick(null); };
+}
+
+$("file").onchange = e => pick(e.target.files[0]);
+const drop = $("drop");
+drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); pick(e.dataTransfer.files[0]); };
+
+$("list").addEventListener("click", async e => {
+  const b = e.target.closest("[data-remove]");
+  if (!b) return;
+  const key = b.dataset.remove;
+  if (!confirm(`Remove project ${key} and all its tickets from this app? (Nothing in Jira is changed.)`)) return;
+  try {
+    await api("DELETE", `/api/data/projects/${encodeURIComponent(key)}`, {});
+    say("list-msg", `Removed ${key}.`, true);
+  } catch (err) { say("list-msg", err.message); }
+  await loadProjects();
+});
+
+$("logout").onclick = async () => { await fetch("/api/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }); location.href = "/login"; };
+api("GET", "/api/me").then(({ user }) => { $("me").textContent = `${user.name} (admin)`; });
+loadProjects().catch(err => say("list-msg", err.message));
+</script>
+</body>
+</html>

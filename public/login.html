@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Team Status Login</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<div class="narrow">
+  <div class="card">
+    <h1>Team Status</h1>
+    <div class="sub">Log in to see your tickets</div>
+    <div class="msg bad" id="msg" role="alert"></div>
+    <form id="form">
+      <label>Email <input id="email" type="email" autocomplete="username" required autofocus></label>
+      <label>Password <input id="password" type="password" autocomplete="current-password" required></label>
+      <button class="btn" id="go">Log in</button>
+    </form>
+    <p class="muted" style="font-size:12px;margin:14px 0 0">Forgot your password? Ask your admin to reset it.</p>
+  </div>
+</div>
+<script>
+const form = document.getElementById("form"), msg = document.getElementById("msg"), go = document.getElementById("go");
+// Only go back to a page on this site after logging in
+const next = new URLSearchParams(location.search).get("next");
+const target = next && next.startsWith("/") && !next.startsWith("//") ? next : "/";
+
+form.onsubmit = async e => {
+  e.preventDefault();
+  msg.textContent = "";
+  go.disabled = true;
+  try {
+    const res = await fetch("/api/login", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: form.email.value, password: form.password.value }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || "Login failed");
+    location.href = target;
+  } catch (err) {
+    msg.textContent = err.message === "Failed to fetch" ? "Cannot reach the server. Is it running?" : err.message;
+    form.password.select();
+  } finally {
+    go.disabled = false;
+  }
+};
+</script>
+</body>
+</html>

@@ -1,0 +1,72 @@
+const path = require("path");
+const express = require("express");
+const { loadConfig } = require("./config");
+const db = require("./db");
+const { getDashboard } = require("./dashboard");
+const { createAuth, sameSiteOnly } = require("./auth");
+const { dataRoutes } = require("./data-routes");
+
+const PUBLIC = path.join(__dirname, "..", "public");
+const page = name => (req, res) => res.sendFile(path.join(PUBLIC, name));
+
+function createApp(conn, { jiraLinkBase = null, sessionHours = 12, secureCookie = false } = {}) {
+  const app = express();
+  app.disable("x-powered-by");
+  app.set("trust proxy", false);
+  app.use((req, res, next) => {
+    res.set({ "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "same-origin" });
+    next();
+  });
+
+  const auth = createAuth(conn, { sessionHours, secureCookie });
+  app.use(auth.loadUser);
+
+  app.get("/api/health", (req, res) => {
+    const dbOk = db.ping(conn);
+    res.status(dbOk ? 200 : 503).json({ ok: dbOk, db: dbOk });
+  });
+
+  // Before auth.api: uploads need a bigger body limit than auth.api's 20 KB
+  app.use("/api/data", sameSiteOnly, auth.requireAdmin, dataRoutes(conn));
+  app.use("/api", sameSiteOnly, auth.api);
+
+  // Admins see everyone; a user sees only tickets assigned to their Jira person
+  app.get("/api/dashboard", auth.requireUser, (req, res) => {
+    const days = Math.min(Math.max(parseInt(req.query.days, 10) || 14, 1), 365);
+    const onlyMember = req.user.role === "admin" ? undefined : req.user.member || "";
+    res.json({ ...getDashboard(conn, { days, onlyMember }), jiraLinkBase, user: req.user });
+  });
+
+  app.use("/api", (req, res) => res.status(404).json({ error: "Not found" }));
+
+  // Pages: only the login page is open to everyone
+  app.get("/login", (req, res, next) => (req.user ? res.redirect("/") : next()), page("login.html"));
+  app.get(["/", "/index.html"], auth.pageFor("user"), page("index.html"));
+  app.get("/account", auth.pageFor("user"), page("account.html"));
+  app.get("/users", auth.pageFor("admin"), page("users.html"));
+  app.get("/data", auth.pageFor("admin"), page("data.html"));
+  app.get("/app.css", page("app.css"));
+  app.get("/csv-trim.js", page("csv-trim.js"));
+
+  app.use((err, req, res, next) => {
+    console.error(err);
+    res.status(500).json({ error: "Something went wrong on the server" });
+  });
+  return app;
+}
+
+function start() {
+  const config = loadConfig();
+  const conn = db.open(config.dbFile);
+  const admins = conn.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND active = 1").get().n;
+  createApp(conn, config).listen(config.port, () => {
+    console.log(`Team Status running on http://localhost:${config.port}`);
+    if (!admins) console.log("No admin yet. Stop the server (Ctrl+C) and run: npm run create-admin");
+  });
+}
+
+if (require.main === module) {
+  try { start(); } catch (err) { console.error(err.message); process.exit(1); }
+}
+
+module.exports = { createApp };

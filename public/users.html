@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Team Status Users</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header>
+  <div class="bar">
+    <h1>Users</h1>
+    <nav class="nav"><span class="me" id="me"></span><a href="/">Dashboard</a><a href="/data">Data</a><a href="/account">My account</a>
+      <button class="link" id="logout">Log out</button></nav>
+  </div>
+</header>
+<main>
+  <section class="card">
+    <h2>Add a user</h2>
+    <div class="msg" id="add-msg" role="alert"></div>
+    <form id="add" class="grid" autocomplete="off">
+      <label>Name <input name="name" required></label>
+      <label>Email <input name="email" type="email" required></label>
+      <label>Role <select name="role"><option value="user">User: sees only own tickets</option><option value="admin">Admin: sees everything</option></select></label>
+      <label>Jira person <select name="member"></select></label>
+      <label>Password <input name="password" type="text" minlength="10" required></label>
+      <button class="btn">Add user</button>
+    </form>
+    <p class="muted" style="font-size:12px;margin:0">"Jira person" is the assignee name in Jira. A user sees only tickets assigned to that person.
+      Tell the new user their password; they can change it under "My account".</p>
+  </section>
+
+  <section class="card">
+    <h2>All users <small id="count"></small></h2>
+    <div class="msg" id="list-msg" role="alert"></div>
+    <div class="scroll"><table id="list"></table></div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const say = (id, text, ok) => { $(id).textContent = text; $(id).className = "msg " + (ok ? "good" : "bad"); };
+const when = ts => ts ? new Date(ts).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "never";
+let state = { users: [], members: [], me: null };
+
+async function api(method, url, body) {
+  const res = await fetch(url, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body && JSON.stringify(body) });
+  if (res.status === 401) { location.href = "/login?next=/users"; throw new Error("Please log in"); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Server error ${res.status}`);
+  return data;
+}
+
+function memberOptions(selected) {
+  const names = [...state.members];
+  if (selected && !names.includes(selected)) names.push(selected);
+  return `<option value="">(none)</option>` +
+    names.map(n => `<option${n === selected ? " selected" : ""}>${esc(n)}</option>`).join("");
+}
+
+function render() {
+  $("add").elements.member.innerHTML = memberOptions("");
+  $("count").textContent = `${state.users.length} user${state.users.length === 1 ? "" : "s"}`;
+  $("list").innerHTML = `<thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Jira person</th><th>Last login</th><th>Status</th><th></th></tr></thead><tbody>` +
+    state.users.map(u => {
+      const self = u.id === state.me.id;
+      return `<tr data-id="${u.id}" class="${u.active ? "" : "off"}">
+        <td>${esc(u.name)}${self ? ` <span class="muted">(you)</span>` : ""}</td>
+        <td>${esc(u.email)}</td>
+        <td><select data-f="role" ${self ? "disabled title=\"You cannot change your own role\"" : ""}>
+          <option value="user"${u.role === "user" ? " selected" : ""}>User</option>
+          <option value="admin"${u.role === "admin" ? " selected" : ""}>Admin</option></select></td>
+        <td><select data-f="member">${memberOptions(u.member)}</select>
+          ${u.role === "user" && !u.member ? `<div class="muted" style="font-size:11px">sees no tickets until set</div>` : ""}</td>
+        <td class="muted">${when(u.lastLogin)}</td>
+        <td>${u.active ? "Active" : "Disabled"}</td>
+        <td><div class="actions"><button class="link" data-a="reset">Reset password</button>
+          ${self ? "" : `<button class="link" data-a="toggle">${u.active ? "Disable" : "Enable"}</button>`}</div></td>
+      </tr>`;
+    }).join("") + "</tbody>";
+}
+
+async function load() {
+  const [{ user }, data] = await Promise.all([api("GET", "/api/me"), api("GET", "/api/users")]);
+  state = { users: data.users, members: data.members, me: user };
+  $("me").textContent = `${user.name} (admin)`;
+  render();
+}
+
+$("add").onsubmit = async e => {
+  e.preventDefault();
+  const f = e.target.elements;
+  try {
+    const { user } = await api("POST", "/api/users", { name: f.name.value, email: f.email.value, role: f.role.value,
+      member: f.member.value || null, password: f.password.value });
+    e.target.reset();
+    say("add-msg", `Added ${user.name}. Give them their email and password to log in.`, true);
+    await load();
+  } catch (err) { say("add-msg", err.message); }
+};
+
+async function change(id, changes, done) {
+  try {
+    await api("PATCH", `/api/users/${id}`, changes);
+    say("list-msg", done, true);
+  } catch (err) { say("list-msg", err.message); }
+  await load();
+}
+
+$("list").addEventListener("change", e => {
+  const sel = e.target.closest("select[data-f]");
+  if (!sel) return;
+  const id = Number(sel.closest("tr").dataset.id);
+  const u = state.users.find(x => x.id === id);
+  change(id, { [sel.dataset.f]: sel.value || null }, `Saved ${u.name}.`);
+});
+
+$("list").addEventListener("click", e => {
+  const b = e.target.closest("button[data-a]");
+  if (!b) return;
+  const id = Number(b.closest("tr").dataset.id);
+  const u = state.users.find(x => x.id === id);
+  if (b.dataset.a === "toggle") {
+    if (u.active && !confirm(`Disable ${u.name}? They will be logged out and cannot log in.`)) return;
+    change(id, { active: !u.active }, `${u.name} is now ${u.active ? "disabled" : "active"}.`);
+  } else {
+    const password = prompt(`New password for ${u.name} (at least 10 characters). They will be logged out.`);
+    if (password) change(id, { password }, `Password for ${u.name} was reset. Tell them the new one.`);
+  }
+});
+
+$("logout").onclick = async () => { await fetch("/api/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }); location.href = "/login"; };
+
+load().catch(err => say("list-msg", err.message));
+</script>
+</body>
+</html>

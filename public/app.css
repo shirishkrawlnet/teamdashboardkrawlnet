@@ -1,0 +1,69 @@
+/* Shared look for the login, account and users pages (same colors as the dashboard) */
+:root {
+  color-scheme: light;
+  --bg: #f6f6f4; --surface: #ffffff; --surface-2: #f1f0ed; --border: #e3e2dd;
+  --text: #17171a; --text-2: #4d4c48; --muted: #807f79; --accent: #2f6fd6;
+  --bad: #c94242; --bad-bg: #fbeaea; --good: #2e8a57; --good-bg: #e6f4ec;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #131312; --surface: #1b1b1a; --surface-2: #252523; --border: #363633;
+    --text: #efeee9; --text-2: #c4c3bb; --muted: #8e8d87; --accent: #5b92ea;
+    --bad: #e06666; --bad-bg: #3b1f1f; --good: #4cad78; --good-bg: #1d3327;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #131312; --surface: #1b1b1a; --surface-2: #252523; --border: #363633;
+  --text: #efeee9; --text-2: #c4c3bb; --muted: #8e8d87; --accent: #5b92ea;
+  --bad: #e06666; --bad-bg: #3b1f1f; --good: #4cad78; --good-bg: #1d3327;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+button, select, input { font: inherit; color: inherit; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+header { background: var(--surface); border-bottom: 1px solid var(--border); }
+.bar { max-width: 1240px; margin: 0 auto; padding: 14px 16px; display: flex; flex-wrap: wrap;
+  gap: 10px 20px; align-items: center; justify-content: space-between; }
+h1 { font-size: 17px; margin: 0; font-weight: 600; }
+.nav { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; font-size: 13px; }
+.nav .me { color: var(--muted); }
+main { max-width: 1240px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px; min-width: 0; }
+.card h2 { font-size: 15px; margin: 0 0 12px; font-weight: 600; }
+.card h2 small { color: var(--muted); font-weight: 400; margin-left: 6px; }
+.muted { color: var(--muted); }
+
+label { display: block; font-size: 12px; color: var(--text-2); margin-bottom: 12px; }
+label > input, label > select { display: block; width: 100%; margin-top: 4px; }
+input, select { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; min-width: 0; }
+input:focus, select:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.btn { background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: 8px 14px; cursor: pointer; font-weight: 500; }
+.btn:disabled { opacity: .6; cursor: default; }
+.btn.plain { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); }
+.link { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font-size: 13px; }
+.msg { border-radius: 8px; padding: 8px 10px; margin-bottom: 12px; font-size: 13px; }
+.msg.bad { background: var(--bad-bg); color: var(--bad); }
+.msg.good { background: var(--good-bg); color: var(--good); }
+.msg:empty { display: none; }
+
+.narrow { max-width: 380px; width: 100%; margin: 8vh auto 0; padding: 0 16px; }
+.narrow h1 { margin-bottom: 4px; }
+.narrow .sub { color: var(--muted); font-size: 13px; margin-bottom: 18px; }
+.narrow .btn { width: 100%; }
+
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; vertical-align: middle; }
+th { font-size: 12px; color: var(--muted); font-weight: 500; }
+td select { padding: 4px 8px; }
+tr.off td { color: var(--muted); }
+.pill { display: inline-block; font-size: 11px; border-radius: 999px; padding: 1px 8px; border: 1px solid var(--border); }
+.pill.admin { color: var(--accent); border-color: var(--accent); }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0 14px; align-items: end; }
+.grid .btn { margin-bottom: 12px; }
+.actions { display: flex; gap: 12px; }

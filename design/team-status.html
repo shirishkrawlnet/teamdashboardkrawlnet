@@ -1,0 +1,713 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Team Status Overview</title>
+<style>
+:root {
+  color-scheme: light;
+  --bg: #f6f6f4; --surface: #ffffff; --surface-2: #f1f0ed; --border: #e3e2dd;
+  --text: #17171a; --text-2: #4d4c48; --muted: #807f79; --accent: #2f6fd6;
+  --s-todo: #8b8f97; --s-progress: #2f6fd6; --s-review: #7a5cc7;
+  --s-qa: #c48a12; --s-blocked: #c94242; --s-done: #2e8a57;
+  --warn-bg: #fdf3e1; --bad-bg: #fbeaea;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #131312; --surface: #1b1b1a; --surface-2: #252523; --border: #363633;
+    --text: #efeee9; --text-2: #c4c3bb; --muted: #8e8d87; --accent: #5b92ea;
+    --s-todo: #8f949c; --s-progress: #5b92ea; --s-review: #9b82de;
+    --s-qa: #d6a032; --s-blocked: #e06666; --s-done: #4cad78;
+    --warn-bg: #3a2f17; --bad-bg: #3b1f1f;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #131312; --surface: #1b1b1a; --surface-2: #252523; --border: #363633;
+  --text: #efeee9; --text-2: #c4c3bb; --muted: #8e8d87; --accent: #5b92ea;
+  --s-todo: #8f949c; --s-progress: #5b92ea; --s-review: #9b82de;
+  --s-qa: #d6a032; --s-blocked: #e06666; --s-done: #4cad78;
+  --warn-bg: #3a2f17; --bad-bg: #3b1f1f;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+button, select, input { font: inherit; color: inherit; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+header { background: var(--surface); border-bottom: 1px solid var(--border); }
+.bar { max-width: 1240px; margin: 0 auto; padding: 14px 16px; display: flex; flex-wrap: wrap;
+  gap: 10px 20px; align-items: center; justify-content: space-between; }
+h1 { font-size: 17px; margin: 0; font-weight: 600; }
+.sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
+.tag { font-size: 11px; color: var(--muted); border: 1px solid var(--border); border-radius: 999px; padding: 1px 8px; margin-left: 6px; vertical-align: 2px; }
+.filters { display: flex; flex-wrap: wrap; gap: 8px; }
+.filters select, .filters input { background: var(--surface); border: 1px solid var(--border);
+  border-radius: 8px; padding: 6px 10px; min-width: 0; }
+.filters input { width: 180px; }
+
+main { max-width: 1240px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; min-width: 0; }
+.card h2 { font-size: 14px; margin: 0 0 10px; font-weight: 600; }
+.card h2 small { color: var(--muted); font-weight: 400; margin-left: 6px; }
+
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+.kpi span { display: block; color: var(--muted); font-size: 12px; }
+.kpi b { display: block; font-size: 24px; font-weight: 600; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.kpi em { font-style: normal; font-size: 12px; color: var(--text-2); }
+.kpi.bad b { color: var(--s-blocked); }
+
+.stack { display: flex; height: 12px; border-radius: 6px; overflow: hidden; background: var(--surface-2); }
+.stack i { display: block; height: 100%; }
+.stack i + i { border-left: 2px solid var(--surface); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 10px; font-size: 12px; color: var(--text-2); }
+.legend b { color: var(--text); font-variant-numeric: tabular-nums; }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: 0; }
+
+.scroll { overflow-x: auto; margin: 0 -16px; padding: 0 16px; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+th { font-size: 12px; color: var(--muted); font-weight: 500; user-select: none; }
+th.sort { cursor: pointer; }
+th.sort:hover { color: var(--text); }
+th .arr { font-size: 10px; margin-left: 3px; }
+td.n, th.n { text-align: right; }
+td.zero { color: var(--muted); opacity: .55; }
+td.hot { color: var(--s-blocked); font-weight: 600; }
+tr.member { cursor: pointer; }
+tr.member:hover td { background: var(--surface-2); }
+tr.member.open td { background: var(--surface-2); }
+.who { display: flex; align-items: center; gap: 10px; }
+.av { width: 30px; height: 30px; border-radius: 50%; background: var(--surface-2); border: 1px solid var(--border);
+  display: grid; place-items: center; font-size: 11px; font-weight: 600; color: var(--text-2); flex: none; }
+.who small { display: block; color: var(--muted); font-size: 12px; }
+.caret { color: var(--muted); font-size: 10px; width: 10px; display: inline-block; }
+.wl { width: 150px; }
+.wl .stack { height: 8px; }
+.wl small { display: block; color: var(--muted); font-size: 11px; margin-top: 3px; }
+.flag { display: inline-block; font-size: 11px; border-radius: 4px; padding: 0 6px; margin-left: 6px; }
+.flag.warn { background: var(--warn-bg); color: var(--s-qa); }
+.flag.bad { background: var(--bad-bg); color: var(--s-blocked); }
+
+tr.total td { font-weight: 600; background: var(--surface-2); border-top: 2px solid var(--border); border-bottom: 0; }
+tr.total .muted, tr.total small { font-weight: 400; }
+tr.detail td { background: var(--surface-2); padding: 4px 10px 12px 50px; white-space: normal; }
+.tix { width: 100%; }
+.tix td { border-bottom: 1px solid var(--border); padding: 7px 8px; white-space: nowrap; font-size: 13px; }
+.tix td.sum { white-space: normal; min-width: 220px; }
+.tix tr:last-child td { border-bottom: 0; }
+.pill { display: inline-flex; align-items: center; font-size: 12px; padding: 1px 8px 1px 7px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--surface); }
+.muted { color: var(--muted); }
+
+.pgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 12px; }
+.pcard { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.pcard .ph { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.pcard .ph b { font-size: 14px; }
+.nums { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.nums div { background: var(--surface-2); border-radius: 6px; padding: 6px 8px; }
+.nums span { display: block; font-size: 11px; color: var(--muted); }
+.nums b { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pcard ul, .msum ul { margin: 0; padding-left: 16px; font-size: 13px; color: var(--text-2); line-height: 1.65; }
+.pcard ul b, .msum ul b { color: var(--text); font-weight: 600; }
+.msum { padding: 8px 0 10px; border-bottom: 1px solid var(--border); margin-bottom: 4px; }
+.msum h4 { font-size: 12px; margin: 0 0 4px; color: var(--muted); font-weight: 500; }
+.link { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font-size: 12px; }
+.tk { color: var(--accent); cursor: pointer; }
+.tk:hover { text-decoration: underline; }
+.att { list-style: none; margin: 0; padding: 0; }
+.att li { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 9px 0; border-top: 1px solid var(--border); }
+.att li:first-child { border-top: 0; padding-top: 0; }
+.att .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.att .m { color: var(--muted); font-size: 12px; }
+.att .r { grid-row: span 2; align-self: center; }
+.empty { color: var(--muted); padding: 8px 0; }
+.summary ul { margin: 0; padding-left: 18px; color: var(--text-2); line-height: 1.75; }
+.summary b { color: var(--text); font-weight: 600; }
+.over { color: var(--s-blocked); font-size: 11px; margin-left: 4px; }
+.tix tr[data-ticket], .att li[data-ticket] { cursor: pointer; }
+.tix tr[data-ticket]:hover td { background: var(--surface); }
+.att li[data-ticket]:hover .t { text-decoration: underline; text-decoration-color: var(--border); }
+
+.overlay { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: flex-start;
+  justify-content: center; padding: 40px 16px; overflow-y: auto; z-index: 50; }
+.modal { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; width: 100%; max-width: 660px; padding: 18px 20px; }
+.modal h3 { margin: 0 0 2px; font-size: 16px; font-weight: 600; }
+.modal .close { float: right; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 2px 10px; cursor: pointer; }
+.modal h4 { font-size: 13px; margin: 0 0 6px; color: var(--text-2); font-weight: 600; }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; margin: 14px 0 16px; }
+.facts div { background: var(--surface-2); border-radius: 8px; padding: 8px 10px; }
+.facts span { display: block; font-size: 11px; color: var(--muted); }
+.facts b { font-size: 14px; font-weight: 600; }
+.cmt { border-top: 1px solid var(--border); padding: 9px 0; }
+.cmt .h { font-size: 12px; color: var(--muted); margin-bottom: 2px; }
+.cmt .h b { color: var(--text); font-weight: 600; }
+
+footer { max-width: 1240px; margin: 0 auto; padding: 4px 16px 28px; color: var(--muted); font-size: 12px; }
+
+@media (max-width: 860px) {
+  .filters input { width: 140px; }
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <div>
+      <h1>Team Status Overview <span class="tag">Demo · fake data</span></h1>
+      <div class="sub" id="snapshot"></div>
+    </div>
+    <div class="filters">
+      <select id="f-project" aria-label="Project"></select>
+      <select id="f-team" aria-label="Team"></select>
+      <input id="f-search" type="search" placeholder="Search member…" aria-label="Search member">
+    </div>
+  </div>
+</header>
+
+<main>
+  <section class="card summary">
+    <h2>Summary <small>last 14 days</small></h2>
+    <div id="summary"></div>
+  </section>
+
+  <section class="kpis" id="kpis"></section>
+
+  <section class="card">
+    <h2>Open work by status <small id="open-count"></small></h2>
+    <div id="team-bar"></div>
+  </section>
+
+  <section class="card">
+    <h2>Team members <small>click a row to see tickets</small></h2>
+    <div class="scroll"><table id="members"></table></div>
+  </section>
+
+  <section class="card">
+    <h2>Project summary <small>last 14 days</small></h2>
+    <div class="pgrid" id="projects"></div>
+  </section>
+
+  <section class="card">
+    <h2>Needs attention <small>blocked, or no update in 3+ days</small></h2>
+    <ul class="att" id="attention"></ul>
+  </section>
+</main>
+<div id="modal-root"></div>
+<footer>Demo data is generated in the browser. In a live setup: statuses come from each Jira board's column configuration,
+  iterations from the changelog (moves from QA back to dev), time from worklogs vs. Original Estimate, and comments from the issue's comment field.</footer>
+
+<script>
+const H = 3600e3, D = 24 * H;
+const NOW = Date.now();
+const STALE_DAYS = 3, WIP_LIMIT = 4;
+const JIRA = "https://your-site.atlassian.net/browse/";
+
+// Mirrors a Jira board's columns; `cat` is the Jira status category
+const STATUSES = [
+  { id: "todo", name: "To Do", cat: "new" },
+  { id: "progress", name: "In Progress", cat: "indeterminate" },
+  { id: "review", name: "Code Review", cat: "indeterminate" },
+  { id: "qa", name: "In QA", cat: "indeterminate" },
+  { id: "blocked", name: "Blocked", cat: "indeterminate" },
+  { id: "done", name: "Done", cat: "done" },
+];
+const SNAME = Object.fromEntries(STATUSES.map(s => [s.id, s.name]));
+const OPEN = STATUSES.filter(s => s.cat !== "done").map(s => s.id);
+const ACTIVE = new Set(["progress", "review", "qa"]);
+
+const PROJECTS = [
+  { key: "PROF", name: "Prof" },
+  { key: "AMAZON", name: "Amazon" },
+  { key: "FASHION", name: "Fashion" },
+  { key: "SHOPEE", name: "Shopee" },
+  { key: "FLIPKART", name: "Flipkart" },
+  { key: "EBAY", name: "eBay" },
+];
+const MEMBERS = [
+  { id: 1, name: "Asha Patil", role: "Developer", team: "Developer" },
+  { id: 2, name: "Ravi Kumar", role: "Tech Lead", team: "Developer" },
+  { id: 3, name: "Meera Joshi", role: "Developer", team: "Developer" },
+  { id: 4, name: "Karan Shah", role: "Developer", team: "Developer" },
+  { id: 5, name: "Priya Nair", role: "QA Engineer", team: "QA" },
+  { id: 6, name: "Neha Rao", role: "QA Engineer", team: "QA" },
+  { id: 7, name: "Arjun Mehta", role: "Developer", team: "Developer" },
+  { id: 8, name: "Sneha Kulkarni", role: "QA Lead", team: "QA" },
+  { id: 9, name: "Vikram Desai", role: "Developer", team: "Developer" },
+];
+const TEAMS = [...new Set(MEMBERS.map(m => m.team))];
+const SUMMARIES = [
+  "Fix pagination on listing page", "Add retry to export job", "Currency parser misses symbols",
+  "Login redirect loop on Safari", "Normalise availability field", "Update review schema",
+  "Speed up category sync", "Dark mode for settings page", "Add unit tests for date parser",
+  "Deduplicate items across pages", "Image URLs missing on mobile", "Timeout on large sitemap",
+  "Support multi-currency checkout", "Fix encoding in descriptions", "Alert on empty jobs",
+  "Refactor middleware config", "Stock status wrong for bundles", "Breadcrumbs not rendering",
+  "Add rate limiting to public API", "Onboarding screen copy update", "Push notification opt-in",
+  "Crash on Android 12 resume", "Chart tooltip overlaps legend", "Migrate cron to scheduler",
+  "Export CSV with filters", "Audit log for admin actions", "Slow query on reports page",
+  "Password reset email delay", "Accessibility pass on forms", "Retry webhooks on 5xx",
+];
+
+// ---- deterministic fake data
+let seed = 20261028;
+const rnd = () => (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296;
+const pick = a => a[Math.floor(rnd() * a.length)];
+function weighted(w) {
+  let r = rnd() * Object.values(w).reduce((a, b) => a + b, 0);
+  for (const [k, v] of Object.entries(w)) if ((r -= v) < 0) return k;
+  return Object.keys(w)[0];
+}
+const WEIGHTS = {
+  "Developer":   { todo: 3, progress: 3, review: 1.6, qa: 1, blocked: 0.7, done: 5 },
+  "Tech Lead":   { todo: 2, progress: 2, review: 4, qa: 0.4, blocked: 0.5, done: 4 },
+  "QA Engineer": { todo: 1, progress: 0.6, review: 0.2, qa: 5, blocked: 0.8, done: 5 },
+  "QA Lead":     { todo: 1.5, progress: 0.8, review: 0.6, qa: 4, blocked: 0.6, done: 4 },
+};
+const DEV_IDS = MEMBERS.filter(m => m.team === "Developer").map(m => m.id);
+const QA_IDS = MEMBERS.filter(m => m.team === "QA").map(m => m.id);
+const LEAD_ID = 2;
+const SAY = {
+  start: ["Picked this up, starting with the parser changes.", "Looking into it now, reproduced locally.",
+    "Starting on this today, will share an approach shortly.", "Investigated: root cause is in the pagination selector."],
+  pr: ["PR is up for review.", "Fix pushed, ready for QA on staging.", "Deployed to staging, please test.",
+    "Implementation done, added unit tests for the edge cases."],
+  back: ["Tested on staging: fails for pages with no price, sending back.", "Regression on mobile layout, see screenshot. Moving back to dev.",
+    "Only 40 of 52 sample URLs pass. Details in the attached sheet.", "Field mapping is wrong for variant SKUs, reopening.",
+    "Works on desktop but breaks on the de/fr locales."],
+  fix: ["Fixed the edge case QA reported, please recheck.", "Handled empty values and redeployed to staging.",
+    "Updated the selector for the locale pages, ready again.", "Good catch, patched and added a test for it."],
+  ok: ["Verified on 50 sample URLs, all good. Closing.", "Retested after the fix, passing now.", "QA passed on staging and prod."],
+  block: ["Blocked on access to the staging proxy, raised with infra.", "Waiting on the client to confirm the expected field format.",
+    "Site is returning captcha for all requests, blocked until unblocker is configured."],
+  lead: ["Can we split this into two tickets?", "Priority bumped: client is waiting on this.", "Approved, please merge.",
+    "Please add the estimate before starting."],
+};
+const counters = Object.fromEntries(PROJECTS.map((p, i) => [p.key, 80 + i * 57]));
+const TICKETS = [];
+function makeTicket(assignee, role) {
+  const project = pick(PROJECTS).key;
+  const status = weighted(WEIGHTS[role]);
+  const since = NOW - (0.05 + Math.pow(rnd(), 1.8) * (status === "done" ? 13 : 16)) * D;
+  const updated = status === "done" ? since : since + Math.pow(rnd(), 0.6) * (NOW - since);
+
+  // rework: how many times the ticket went from QA back to dev
+  const reachedQA = status === "qa" || status === "done" || (status !== "todo" && rnd() < 0.35);
+  let iterations = reachedQA ? +weighted({ 0: 5, 1: 3, 2: 1.4, 3: 0.5 }) : 0;
+  if (status === "progress" && reachedQA) iterations = Math.max(1, iterations);
+  const created = status === "todo" ? since : since - (0.5 + rnd() * 6 + iterations * 1.5) * D;
+
+  const estimate = pick([2, 4, 4, 6, 8, 8, 12, 16]);
+  const f = { todo: 0, progress: 0.2 + rnd() * 0.6, review: 0.6 + rnd() * 0.5, qa: 0.7 + rnd() * 0.6,
+    blocked: 0.3 + rnd() * 0.6, done: 0.7 + rnd() * 0.8 }[status];
+  const logged = status === "todo" ? 0 : Math.round((estimate * f + iterations * (1 + rnd() * 2)) * 2) / 2;
+
+  const qa = role.startsWith("QA") ? assignee : pick(QA_IDS);
+  const dev = assignee == null || role.startsWith("QA") ? pick(DEV_IDS) : assignee;
+  const thread = [];
+  if (status !== "todo") thread.push([dev, pick(SAY.start)]);
+  if (rnd() < 0.3) thread.push([LEAD_ID, pick(SAY.lead)]);
+  if (["review", "qa", "done"].includes(status) || iterations) thread.push([dev, pick(SAY.pr)]);
+  for (let i = 0; i < iterations; i++) thread.push([qa, pick(SAY.back)], [dev, pick(SAY.fix)]);
+  if (status === "blocked") thread.push([dev, pick(SAY.block)]);
+  if (status === "done") thread.push([qa, pick(SAY.ok)]);
+  const span = Math.max(updated - created, H);
+  const comments = thread.map(([author, text], i) =>
+    ({ author, text, at: created + span * (i + 1) / (thread.length + 0.3) }));
+
+  TICKETS.push({
+    key: `${project}-${++counters[project]}`, project, summary: pick(SUMMARIES),
+    type: rnd() < 0.35 ? "Bug" : rnd() < 0.85 ? "Task" : "Story",
+    priority: weighted({ High: 1, Medium: 3, Low: 1.4 }),
+    assignee, status, since, updated, created, iterations, estimate, logged, comments,
+  });
+}
+MEMBERS.forEach(m => { const n = 7 + Math.floor(rnd() * 10); for (let i = 0; i < n; i++) makeTicket(m.id, m.role); });
+for (let i = 0; i < 5; i++) makeTicket(null, "Developer");
+
+// ---- helpers
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const dot = s => `<span class="dot" style="background:var(--s-${s})"></span>`;
+const initials = n => n.split(" ").map(w => w[0]).join("").slice(0, 2);
+const memberName = id => id == null ? "Unassigned" : MEMBERS.find(m => m.id === id).name;
+function ago(ts) {
+  const ms = NOW - ts;
+  if (ms < H) return "just now";
+  if (ms < D) return `${Math.round(ms / H)}h`;
+  return `${Math.floor(ms / D)}d`;
+}
+const hrs = h => `${Math.round(h * 10) / 10}h`;
+const sumOf = (a, f) => a.reduce((x, t) => x + f(t), 0);
+const pctOver = (logged, est) => est ? Math.round((logged / est - 1) * 100) : 0;
+const fmtDT = ts => new Date(ts).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const isOpen = t => t.status !== "done";
+const isWorked = t => t.status !== "todo" || t.logged > 0;
+const isStale = t => isOpen(t) && t.status !== "blocked" && NOW - t.updated > STALE_DAYS * D;
+const doneRecent = t => t.status === "done" && NOW - t.since <= 7 * D;
+function countBy(tix) {
+  const c = Object.fromEntries(STATUSES.map(s => [s.id, 0]));
+  tix.forEach(t => c[t.status]++);
+  return c;
+}
+function stackBar(counts, ids) {
+  const total = ids.reduce((a, s) => a + counts[s], 0);
+  if (!total) return `<div class="stack"></div>`;
+  return `<div class="stack">${ids.filter(s => counts[s]).map(s =>
+    `<i style="width:${counts[s] / total * 100}%;background:var(--s-${s})" title="${SNAME[s]}: ${counts[s]}"></i>`).join("")}</div>`;
+}
+
+// ---- state + filters
+const state = { project: "all", team: "all", q: "", sort: "name", dir: 1, open: new Set() };
+const $ = id => document.getElementById(id);
+$("f-project").innerHTML = `<option value="all">All projects</option>` +
+  PROJECTS.map(p => `<option value="${p.key}">${p.key} · ${esc(p.name)}</option>`).join("");
+$("f-team").innerHTML = `<option value="all">All teams</option>` + TEAMS.map(t => `<option>${t}</option>`).join("");
+$("f-project").onchange = e => { state.project = e.target.value; render(); };
+$("f-team").onchange = e => { state.team = e.target.value; render(); };
+$("f-search").oninput = e => { state.q = e.target.value.trim().toLowerCase(); render(); };
+$("snapshot").textContent = "Snapshot " + new Date(NOW).toLocaleString(undefined,
+  { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+
+function visibleMembers() {
+  return MEMBERS.filter(m => (state.team === "all" || m.team === state.team) &&
+    (!state.q || m.name.toLowerCase().includes(state.q)));
+}
+function scopedTickets(ids) {
+  return TICKETS.filter(t => (state.project === "all" || t.project === state.project) &&
+    (ids.has(t.assignee) || (t.assignee == null && state.team === "all" && !state.q)));
+}
+
+function summarize(m, tix) {
+  const mine = tix.filter(t => t.assignee === m.id);
+  const open = mine.filter(isOpen);
+  const c = countBy(open);
+  const oldest = open.length ? Math.min(...open.map(t => t.since)) : null;
+  const worked = mine.filter(t => t.logged > 0);
+  return {
+    m, mine, open, c,
+    worked: mine.filter(isWorked).length,
+    iterations: sumOf(mine, t => t.iterations),
+    logged: sumOf(worked, t => t.logged), est: sumOf(worked, t => t.estimate),
+    comments: sumOf(tix, t => t.comments.filter(x => x.author === m.id).length),
+    done7: mine.filter(doneRecent).length,
+    wip: open.filter(t => ACTIVE.has(t.status)).length,
+    stale: open.filter(isStale).length,
+    oldest, last: mine.length ? Math.max(...mine.map(t => t.updated)) : null,
+  };
+}
+
+// ---- render
+function render() {
+  const members = visibleMembers();
+  const ids = new Set(members.map(m => m.id));
+  const tix = scopedTickets(ids);
+  const open = tix.filter(isOpen);
+  const counts = countBy(open);
+
+  const blocked = open.filter(t => t.status === "blocked").length;
+  const stale = open.filter(isStale).length;
+  const done7 = tix.filter(doneRecent).length;
+  const rows = members.map(m => summarize(m, tix));
+  const iters = sumOf(tix, t => t.iterations);
+  const worked = tix.filter(t => t.logged > 0);
+  const logged = sumOf(worked, t => t.logged), est = sumOf(worked, t => t.estimate);
+  const over = pctOver(logged, est);
+  const comments = sumOf(tix, t => t.comments.length);
+  $("kpis").innerHTML = [
+    ["Tickets worked", tix.filter(isWorked).length, `of ${tix.length} tickets, last 14 days`],
+    ["Open tickets", open.length, `${members.length} members`],
+    ["In progress", open.filter(t => ACTIVE.has(t.status)).length, "dev, review, QA"],
+    ["Blocked", blocked, blocked ? "needs unblocking" : "all clear", blocked ? "bad" : ""],
+    ["No update 3+ days", stale, "open, not blocked"],
+    ["Done last 7 days", done7, "closed tickets"],
+    ["Rework iterations", iters, "sent back from QA to dev"],
+    ["Time logged", hrs(logged), `${over >= 0 ? "+" : ""}${over}% vs ${hrs(est)} estimate`],
+    ["Comments", comments, `on ${tix.filter(t => t.comments.length).length} tickets`],
+  ].map(([l, v, s, cls = ""]) => `<div class="kpi ${cls}"><span>${l}</span><b>${v}</b><em>${s}</em></div>`).join("");
+
+  $("open-count").textContent = `${open.length} open tickets`;
+  $("team-bar").innerHTML = stackBar(counts, OPEN) +
+    `<div class="legend">${OPEN.map(s => `<span>${dot(s)}${SNAME[s]} <b>${counts[s]}</b></span>`).join("")}</div>`;
+
+  renderSummary({ members, tix, open, rows, done7, stale, iters, logged, est, over, comments });
+  renderMembers(rows, tix);
+  renderAttention(open);
+  renderProjects(tix);
+}
+
+function renderSummary({ members, tix, open, rows, done7, stale, iters, logged, est, over, comments }) {
+  if (!members.length) { $("summary").innerHTML = `<div class="empty">No members match the filters.</div>`; return; }
+  const projects = new Set(open.map(t => t.project)).size;
+  const blockedT = open.filter(t => t.status === "blocked").sort((a, b) => a.since - b.since);
+  const closed = tix.filter(t => t.status === "done");
+  const firstPass = closed.length ? Math.round(closed.filter(t => !t.iterations).length / closed.length * 100) : null;
+  const reworkBy = {};
+  tix.forEach(t => reworkBy[t.project] = (reworkBy[t.project] || 0) + t.iterations);
+  const topRework = Object.entries(reworkBy).sort((a, b) => b[1] - a[1])[0];
+  const topComment = [...rows].sort((a, b) => b.comments - a.comments)[0];
+  const busiest = [...rows].sort((a, b) => b.open.length - a.open.length)[0];
+  const overWip = rows.filter(r => r.wip > WIP_LIMIT).map(r => r.m.name);
+  const overTime = rows.filter(r => r.est && pctOver(r.logged, r.est) >= 20).map(r => r.m.name.split(" ")[0]);
+
+  const lines = [
+    `<b>${tix.filter(isWorked).length} tickets worked</b> in total, <b>${open.length} open</b> across ${projects} projects for ${members.length} members; <b>${done7} closed</b> in the last 7 days. Busiest: ${esc(busiest.m.name)} (${busiest.open.length} open).`,
+    blockedT.length
+      ? `<b>${blockedT.length} blocked</b>; the longest is ${blockedT[0].key} (${esc(memberName(blockedT[0].assignee))}, blocked ${ago(blockedT[0].since)}). ${stale} more have had no update in ${STALE_DAYS}+ days.`
+      : `Nothing is blocked. ${stale} tickets have had no update in ${STALE_DAYS}+ days.`,
+    `Tickets went back from QA to dev <b>${iters} times</b>` +
+      (firstPass != null ? `; <b>${firstPass}%</b> of closed tickets passed QA first time` : "") +
+      (topRework && topRework[1] ? `. Most rework: ${topRework[0]} (${topRework[1]}).` : "."),
+    `<b>${hrs(logged)} logged</b> against ${hrs(est)} estimated (<b>${over >= 0 ? "+" : ""}${over}%</b>)` +
+      (overTime.length ? `. Over estimate by 20%+: ${esc(overTime.join(", "))}.` : "."),
+    `<b>${comments} comments</b> on tickets` + (topComment && topComment.comments ? `; most active: ${esc(topComment.m.name)} (${topComment.comments}).` : "."),
+  ];
+  if (overWip.length) lines.push(`Over WIP limit (more than ${WIP_LIMIT} active): ${esc(overWip.join(", "))}.`);
+  $("summary").innerHTML = `<ul>${lines.map(l => `<li>${l}</li>`).join("")}</ul>`;
+}
+
+const COLS = [
+  { k: "name", label: "Member", get: r => r.m.name },
+  { k: "worked", label: "Tickets worked", n: true, get: r => r.worked },
+  ...OPEN.map(s => ({ k: s, label: SNAME[s], n: true, get: r => r.c[s] })),
+  { k: "done7", label: "Done 7d", n: true, get: r => r.done7 },
+  { k: "iter", label: "Iterations", n: true, get: r => r.iterations },
+  { k: "logged", label: "Time logged", n: true, get: r => r.logged },
+  { k: "cmts", label: "Comments", n: true, get: r => r.comments },
+  { k: "load", label: "Open workload", get: r => r.open.length },
+  { k: "oldest", label: "Oldest in status", n: true, get: r => r.oldest == null ? -Infinity : -r.oldest },
+  { k: "last", label: "Last update", n: true, get: r => r.last == null ? -Infinity : -r.last },
+];
+
+function renderMembers(rows, tix) {
+  const col = COLS.find(c => c.k === state.sort);
+  rows.sort((a, b) => {
+    const x = col.get(a), y = col.get(b);
+    return (typeof x === "string" ? x.localeCompare(y) : x - y) * state.dir;
+  });
+  const head = `<thead><tr>${COLS.map(c => `<th class="sort${c.n ? " n" : ""}" data-k="${c.k}">${c.label}${
+    c.k === state.sort ? `<span class="arr">${state.dir > 0 ? "▲" : "▼"}</span>` : ""}</th>`).join("")}</tr></thead>`;
+
+  const body = rows.map(r => {
+    const isOpenRow = state.open.has(r.m.id);
+    const flags = (r.wip > WIP_LIMIT ? `<span class="flag warn">over WIP</span>` : "") +
+      (r.stale ? `<span class="flag warn">${r.stale} stale</span>` : "");
+    const cells = OPEN.map(s => {
+      const v = r.c[s];
+      return `<td class="n ${!v ? "zero" : s === "blocked" ? "hot" : ""}">${v || "–"}</td>`;
+    }).join("");
+    let html = `<tr class="member${isOpenRow ? " open" : ""}" data-id="${r.m.id}">
+      <td><div class="who"><span class="caret">${isOpenRow ? "▼" : "▶"}</span><span class="av">${initials(r.m.name)}</span>
+        <div>${esc(r.m.name)}${flags}<small>${r.m.role.includes(r.m.team) ? r.m.role : `${r.m.role} · ${r.m.team}`}</small></div></div></td>
+      <td class="n"><b>${r.worked}</b> <span class="muted">/ ${r.mine.length}</span></td>
+      ${cells}
+      <td class="n ${r.done7 ? "" : "zero"}">${r.done7 || "–"}</td>
+      <td class="n ${r.iterations ? "" : "zero"}">${r.iterations || "–"}</td>
+      <td class="n ${r.logged ? "" : "zero"}" title="Estimate ${hrs(r.est)}">${r.logged ? hrs(r.logged) : "–"}${
+        pctOver(r.logged, r.est) >= 20 ? `<span class="over">+${pctOver(r.logged, r.est)}%</span>` : ""}</td>
+      <td class="n ${r.comments ? "" : "zero"}">${r.comments || "–"}</td>
+      <td class="wl">${stackBar(r.c, OPEN)}<small>${r.open.length} open · ${r.wip} active</small></td>
+      <td class="n">${r.oldest ? ago(r.oldest) : "–"}</td>
+      <td class="n">${r.last ? ago(r.last) + (r.last < NOW - H ? " ago" : "") : "–"}</td></tr>`;
+    if (isOpenRow) html += `<tr class="detail"><td colspan="${COLS.length}">${memberSummary(r)}${ticketList(r.mine)}</td></tr>`;
+    return html;
+  }).join("");
+
+  const unassigned = tix.filter(t => t.assignee == null && isOpen(t)).length;
+  const note = unassigned ? `<tr><td colspan="${COLS.length}" class="muted">${unassigned} open tickets unassigned</td></tr>` : "";
+  $("members").innerHTML = head + `<tbody>${body || `<tr><td colspan="${COLS.length}" class="empty">No members match the filters.</td></tr>`}</tbody>` +
+    (rows.length ? totalRow(rows) : "") + `<tbody>${note}</tbody>`;
+}
+
+function totalRow(rows) {
+  const tot = f => sumOf(rows, f);
+  const c = Object.fromEntries(OPEN.map(s => [s, tot(r => r.c[s])]));
+  const logged = tot(r => r.logged), est = tot(r => r.est), over = pctOver(logged, est);
+  const oldest = Math.min(...rows.filter(r => r.oldest).map(r => r.oldest));
+  const last = Math.max(...rows.filter(r => r.last).map(r => r.last));
+  const open = tot(r => r.open.length), wip = tot(r => r.wip);
+  return `<tfoot><tr class="total">
+    <td><div class="who"><span class="caret"></span><span class="av">Σ</span><div>Team total<small>${rows.length} members</small></div></div></td>
+    <td class="n"><b>${tot(r => r.worked)}</b> <span class="muted">/ ${tot(r => r.mine.length)}</span></td>
+    ${OPEN.map(s => `<td class="n ${s === "blocked" && c[s] ? "hot" : ""}">${c[s]}</td>`).join("")}
+    <td class="n">${tot(r => r.done7)}</td>
+    <td class="n">${tot(r => r.iterations)}</td>
+    <td class="n" title="Estimate ${hrs(est)}">${hrs(logged)}${over >= 20 ? `<span class="over">+${over}%</span>` : ""}</td>
+    <td class="n">${tot(r => r.comments)}</td>
+    <td class="wl">${stackBar(c, OPEN)}<small>${open} open · ${wip} active</small></td>
+    <td class="n">${isFinite(oldest) ? ago(oldest) : "–"}</td>
+    <td class="n">${isFinite(last) ? ago(last) + (last < NOW - H ? " ago" : "") : "–"}</td>
+  </tr></tfoot>`;
+}
+
+function ticketList(tix) {
+  const order = Object.fromEntries(STATUSES.map((s, i) => [s.id, i]));
+  const list = [...tix].sort((a, b) => order[a.status] - order[b.status] || a.since - b.since)
+    .filter(t => isOpen(t) || doneRecent(t));
+  if (!list.length) return `<div class="empty">No tickets in this filter.</div>`;
+  return `<table class="tix"><tbody>${list.map(t => `<tr data-ticket="${t.key}" title="Show details and comments">
+    <td><a href="${JIRA}${t.key}" target="_blank" rel="noopener">${t.key}</a></td>
+    <td class="sum">${esc(t.summary)} <span class="muted">· ${t.type} · ${t.priority}</span></td>
+    <td><span class="pill">${dot(t.status)}${SNAME[t.status]}</span></td>
+    <td class="muted">${t.status === "done" ? "closed " + ago(t.since) + " ago" : "in status " + ago(t.since)}${
+      isStale(t) ? `<span class="flag warn">no update ${ago(t.updated)}</span>` : ""}</td>
+    <td class="muted">${t.iterations ? `${t.iterations}× back to dev` : "no rework"}</td>
+    <td class="muted">${hrs(t.logged)} / ${hrs(t.estimate)}${pctOver(t.logged, t.estimate) >= 20 ? `<span class="over">+${pctOver(t.logged, t.estimate)}%</span>` : ""}</td>
+    <td class="muted">${t.comments.length} comment${t.comments.length === 1 ? "" : "s"}</td>
+  </tr>`).join("")}</tbody></table>`;
+}
+
+function renderAttention(open) {
+  const items = open.filter(t => t.status === "blocked" || isStale(t))
+    .map(t => ({ t, blocked: t.status === "blocked", age: t.status === "blocked" ? NOW - t.since : NOW - t.updated }))
+    .sort((a, b) => b.blocked - a.blocked || b.age - a.age)
+    .slice(0, 10);
+  $("attention").innerHTML = items.length ? items.map(({ t, blocked }) => `<li data-ticket="${t.key}">
+    <div class="t"><a href="${JIRA}${t.key}" target="_blank" rel="noopener">${t.key}</a> ${esc(t.summary)}</div>
+    <span class="r">${blocked ? `<span class="flag bad">blocked ${ago(t.since)}</span>` : `<span class="flag warn">no update ${ago(t.updated)}</span>`}</span>
+    <div class="m">${esc(memberName(t.assignee))} · ${SNAME[t.status]}</div></li>`).join("")
+    : `<li class="empty">Nothing needs attention.</li>`;
+}
+
+// ---- written summaries
+const tk = t => `<span class="tk" data-ticket="${t.key}">${t.key}</span>`;
+const firstName = id => memberName(id).split(" ")[0];
+const signed = p => `${p >= 0 ? "+" : ""}${p}%`;
+function tally(tix, key) {
+  const m = new Map();
+  tix.forEach(t => m.set(key(t), (m.get(key(t)) || 0) + 1));
+  return [...m].sort((a, b) => b[1] - a[1]);
+}
+// shared lines about blockers, staleness and rework for any set of tickets
+function riskLines(tix, who) {
+  const open = tix.filter(isOpen);
+  const blocked = open.filter(t => t.status === "blocked").sort((a, b) => a.since - b.since);
+  const stale = open.filter(isStale);
+  const worst = [...tix].sort((a, b) => b.iterations - a.iterations)[0];
+  const closed = tix.filter(t => t.status === "done");
+  const fp = closed.length ? Math.round(closed.filter(t => !t.iterations).length / closed.length * 100) : null;
+  const lines = [];
+  if (blocked.length) lines.push(`<b>${blocked.length} blocked</b>: ${blocked.slice(0, 3).map(t =>
+    `${tk(t)} (${who ? firstName(t.assignee) + ", " : ""}${ago(t.since)})`).join(", ")}${blocked.length > 3 ? "…" : ""}.`);
+  if (stale.length) lines.push(`${stale.length} with no update in ${STALE_DAYS}+ days: ${stale.slice(0, 3).map(tk).join(", ")}${stale.length > 3 ? "…" : ""}.`);
+  if (!blocked.length && !stale.length) lines.push("Nothing blocked or stale.");
+  const iters = sumOf(tix, t => t.iterations);
+  lines.push(iters
+    ? `Sent back from QA <b>${iters} time${iters === 1 ? "" : "s"}</b>; most on ${tk(worst)} (${worst.iterations}×)` +
+      (fp != null ? `. ${fp}% of closed tickets passed QA first time.` : ".")
+    : "No rework: nothing was sent back from QA.");
+  return lines;
+}
+
+function memberSummary(r) {
+  const parts = OPEN.filter(s => r.c[s]).map(s => `${r.c[s]} ${SNAME[s].toLowerCase()}`).join(", ");
+  const over = pctOver(r.logged, r.est);
+  const lines = [
+    `Worked <b>${r.worked} of ${r.mine.length}</b> tickets; <b>${r.open.length} open</b>${parts ? ` (${parts})` : ""} and <b>${r.done7} closed</b> in the last 7 days.`,
+    `Projects: ${tally(r.mine, t => t.project).map(([p, n]) => `${p} ${n}`).join(" · ") || "none"}.`,
+    `<b>${hrs(r.logged)} logged</b> against ${hrs(r.est)} estimated (${signed(over)}); <b>${r.comments} comments</b> written.`,
+    ...riskLines(r.mine, false),
+  ];
+  if (r.wip > WIP_LIMIT) lines.push(`Over the WIP limit: ${r.wip} tickets active at once (limit ${WIP_LIMIT}).`);
+  return `<div class="msum"><h4>Summary for ${esc(r.m.name)}</h4><ul>${lines.map(l => `<li>${l}</li>`).join("")}</ul></div>`;
+}
+
+function renderProjects(tix) {
+  const projects = PROJECTS.filter(p => state.project === "all" || p.key === state.project);
+  $("projects").innerHTML = projects.map(p => {
+    const pt = tix.filter(t => t.project === p.key);
+    const open = pt.filter(isOpen), c = countBy(open);
+    const worked = pt.filter(t => t.logged > 0);
+    const logged = sumOf(worked, t => t.logged), est = sumOf(worked, t => t.estimate);
+    const people = tally(pt.filter(t => t.assignee != null && isWorked(t)), t => t.assignee);
+    const nums = [
+      ["Worked", `${pt.filter(isWorked).length} / ${pt.length}`],
+      ["Open", open.length],
+      ["Done 7d", pt.filter(doneRecent).length],
+      ["Iterations", sumOf(pt, t => t.iterations)],
+      ["Time logged", `${hrs(logged)} <small class="${pctOver(logged, est) >= 20 ? "over" : "muted"}">${signed(pctOver(logged, est))}</small>`],
+      ["Comments", sumOf(pt, t => t.comments.length)],
+    ];
+    const lines = pt.length ? [
+      `Most work: ${people.slice(0, 3).map(([id, n]) => `${esc(memberName(id))} (${n})`).join(", ") || "nobody yet"}.`,
+      ...riskLines(pt, true),
+    ] : ["No tickets for the selected members."];
+    const filtered = state.project === p.key;
+    return `<div class="pcard">
+      <div class="ph"><div><b>${p.key}</b> <span class="muted">${esc(p.name)}</span></div>
+        <button class="link" data-proj="${filtered ? "all" : p.key}">${filtered ? "Show all projects" : "Only this project"}</button></div>
+      <div>${stackBar(c, OPEN)}<div class="legend">${OPEN.filter(s => c[s]).map(s => `<span>${dot(s)}${SNAME[s]} <b>${c[s]}</b></span>`).join("") || "<span>No open tickets</span>"}</div></div>
+      <div class="nums">${nums.map(([l, v]) => `<div><span>${l}</span><b>${v}</b></div>`).join("")}</div>
+      <ul>${lines.map(l => `<li>${l}</li>`).join("")}</ul>
+    </div>`;
+  }).join("") || `<div class="empty">No projects match.</div>`;
+}
+
+$("projects").addEventListener("click", e => {
+  const b = e.target.closest("[data-proj]");
+  if (!b) return;
+  state.project = $("f-project").value = b.dataset.proj;
+  render();
+});
+
+$("members").addEventListener("click", e => {
+  const th = e.target.closest("th.sort");
+  if (th) {
+    const k = th.dataset.k;
+    state.dir = state.sort === k ? -state.dir : (k === "name" ? 1 : -1);
+    state.sort = k;
+    return render();
+  }
+  if (e.target.closest("a")) return;
+  const tr = e.target.closest("tr.member");
+  if (!tr) return;
+  const id = +tr.dataset.id;
+  state.open.has(id) ? state.open.delete(id) : state.open.add(id);
+  render();
+});
+
+const byKey = new Map(TICKETS.map(t => [t.key, t]));
+function openTicket(key) {
+  const t = byKey.get(key);
+  if (!t) return;
+  const over = pctOver(t.logged, t.estimate);
+  const facts = [
+    ["Status", `${dot(t.status)}${SNAME[t.status]}`],
+    ["Assignee", esc(memberName(t.assignee))],
+    ["Project", t.project],
+    ["Created", fmtDT(t.created)],
+    [t.status === "done" ? "Closed" : "In status for", t.status === "done" ? fmtDT(t.since) : ago(t.since)],
+    ["Last update", ago(t.updated) + " ago"],
+    ["Iterations", t.iterations ? `${t.iterations}× back to dev` : "none"],
+    ["Time logged", `${hrs(t.logged)} of ${hrs(t.estimate)}${over >= 20 ? `<span class="over">+${over}%</span>` : ""}`],
+    ["Comments", t.comments.length],
+  ];
+  const thread = [...t.comments].reverse().map(c => `<div class="cmt">
+    <div class="h"><b>${esc(memberName(c.author))}</b> · ${fmtDT(c.at)}</div>${esc(c.text)}</div>`).join("");
+  $("modal-root").innerHTML = `<div class="overlay" data-close>
+    <div class="modal" role="dialog" aria-modal="true" aria-label="${t.key}">
+      <button class="close" data-close>Close</button>
+      <h3>${t.key} · ${esc(t.summary)}</h3>
+      <div class="muted">${t.type} · ${t.priority} priority · <a href="${JIRA}${t.key}" target="_blank" rel="noopener">Open in Jira</a></div>
+      <div class="facts">${facts.map(([l, v]) => `<div><span>${l}</span><b>${v}</b></div>`).join("")}</div>
+      <h4>Comments <span class="muted">(newest first)</span></h4>
+      ${thread || `<div class="empty">No comments yet.</div>`}
+    </div></div>`;
+  $("modal-root").querySelector(".close").focus();
+}
+const closeModal = () => { $("modal-root").innerHTML = ""; };
+document.addEventListener("click", e => {
+  if (e.target.closest("a")) return;
+  if (e.target.matches("[data-close]")) return closeModal();
+  const el = e.target.closest("[data-ticket]");
+  if (el) openTicket(el.dataset.ticket);
+});
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeModal(); });
+
+render();
+</script>
+</body>
+</html>

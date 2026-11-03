@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My Account</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header>
+  <div class="bar">
+    <h1>My account</h1>
+    <nav class="nav"><a href="/">Back to dashboard</a></nav>
+  </div>
+</header>
+<div class="narrow" style="margin-top:24px">
+  <div class="card">
+    <h2>Change password</h2>
+    <p class="muted" id="who" style="margin:-6px 0 14px;font-size:13px"></p>
+    <div class="msg" id="msg" role="alert"></div>
+    <form id="form">
+      <label>Current password <input name="current" type="password" autocomplete="current-password" required></label>
+      <label>New password <input name="password" type="password" autocomplete="new-password" minlength="10" required></label>
+      <label>New password again <input name="again" type="password" autocomplete="new-password" required></label>
+      <button class="btn" id="go">Change password</button>
+    </form>
+  </div>
+</div>
+<script>
+const form = document.getElementById("form"), msg = document.getElementById("msg");
+const say = (text, ok) => { msg.textContent = text; msg.className = "msg " + (ok ? "good" : "bad"); };
+
+fetch("/api/me").then(r => r.ok ? r.json() : Promise.reject()).then(({ user }) => {
+  document.getElementById("who").textContent = `${user.name} · ${user.email}`;
+}).catch(() => { location.href = "/login?next=/account"; });
+
+form.onsubmit = async e => {
+  e.preventDefault();
+  if (form.password.value !== form.again.value) return say("The two new passwords do not match");
+  const res = await fetch("/api/me/password", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ current: form.current.value, password: form.password.value }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) return say(data.error || "Could not change the password");
+  form.reset();
+  say("Password changed. You were logged out on other devices.", true);
+};
+</script>
+</body>
+</html>

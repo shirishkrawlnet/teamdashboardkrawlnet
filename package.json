@@ -1,0 +1,24 @@
+{
+  "name": "team-status-app",
+  "version": "0.3.0",
+  "private": true,
+  "description": "Read-only Jira team status dashboard",
+  "main": "server/index.js",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "create-admin": "node scripts/create-admin.js",
+    "load-fake": "node scripts/load-fake.js",
+    "import-csv": "node scripts/import-csv.js",
+    "show-data": "node scripts/show-data.js",
+    "check-jira": "node scripts/check-jira.js",
+    "test": "node --test \"test/**/*.test.js\""
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2"
+  }
+}
