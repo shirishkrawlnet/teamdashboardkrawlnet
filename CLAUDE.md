@@ -36,7 +36,7 @@ pages consistent with it: sober, light/dark tokens, no frameworks.
 - After each step: run `npm test`, explain in plain, short words what changed and how to
   check it, then wait for the user. The user prefers short answers.
 - Save to git only when the user confirms a step works.
-  **Nothing is committed yet**: steps 1–5 are waiting for "step 5 OK".
+  Steps 1–5 are committed on `main` (first commit, 2026-11-03). Not pushed to GitHub yet.
 - When the user asks a question and says "do nothing", only answer.
 
 ## Status (see STEPS.md for the table)
