@@ -17,14 +17,19 @@ pages consistent with it: sober, light/dark tokens, no frameworks.
 - **Database: SQLite** via built-in `node:sqlite` (file `data/team-status.db`, not in git).
   The Word plan (`Team-Status-App-Build-Plan.docx`) still describes MongoDB and a live
   Jira sync. That plan is **outdated** on those points: the user moved to SQLite and CSV first.
-- **No Jira connection for now.** Data comes from fake data (`npm run load-fake`) and
-  Jira CSV exports uploaded on the admin **Data** page (or `npm run import-csv`).
+- **Jira connection: starting now (user's choice, 2026-11-03).** Until the sync is built, data
+  comes from fake data (`npm run load-fake`) and Jira CSV exports on the admin **Data** page.
+  The user accepts that Jira will see API use once tokens are used.
 - **Jira is strictly read-only, always.** If Jira is connected later, all access goes through
   `server/jira/client.js` (only `get` + `searchJql`, endpoint allow-list). Never add any
   code that writes to Jira. `test/jira-client.test.js` must keep passing.
-- **Jira API token is NOT entered per user.** One read-only token for the whole app, kept in
-  `.env` for now. Later, if needed, an admin-only "Jira connection" page (token encrypted,
-  never shown again, Test connection button). Not on the Users page.
+- **Jira API tokens are per user (changed by the user on 2026-11-03).** The user wants to fetch
+  each user's own Jira ticket history, so the **admin** adds Jira tokens **per user** on the
+  Users page ("Jira tokens" under each user), and a user can have **several** (different sites
+  or projects). Table `jira_connections`, encrypted with AES-256-GCM using `TOKEN_KEY` in `.env`
+  (`npm run make-key`), never sent back to the browser, Test button reads only `/myself`.
+  Users do not enter tokens themselves (not asked for). Fetching history with these tokens
+  (read-only sync) is the NEXT piece of work, not built yet.
 - **Roles:** admin sees everything; user sees only tickets assigned to their "Jira person"
   (the assignee name linked on the Users page). The server filters; never trust the browser.
 - **Different Jira sites are expected.** Projects from several sites may share a key
@@ -36,7 +41,8 @@ pages consistent with it: sober, light/dark tokens, no frameworks.
 - After each step: run `npm test`, explain in plain, short words what changed and how to
   check it, then wait for the user. The user prefers short answers.
 - Save to git only when the user confirms a step works.
-  Steps 1–5 are committed on `main` (first commit, 2026-11-03). Not pushed to GitHub yet.
+  Everything up to step 6c is committed on `main` and pushed to GitHub
+  (`origin` = github.com/shirishkrawlnet/teamdashboardkrawlnet, private).
 - When the user asks a question and says "do nothing", only answer.
 
 ## Status (see STEPS.md for the table)
@@ -44,13 +50,24 @@ pages consistent with it: sober, light/dark tokens, no frameworks.
 - Step 5 (CSV upload in the browser) built; the user confirmed a real 84.5 MB export uploads.
   Big files work because `public/csv-trim.js` keeps only `CSV_COLUMNS` (in
   `server/sources/csv.js`) before upload (max 500 MB file, 50 MB after trimming).
-- Next: step 6, admin screens (status groups, members/teams, settings), then step 7
-  (harden + deploy). Live read-only Jira sync is "later, only if approved".
+- Step 6 (admin Settings page: status overrides `status_map`, people team/role/hidden
+  `members.edited/hidden`, dashboard numbers `settings`) done (user OK 2026-11-05).
+  Site + key project identity was deliberately left out of step 6 (needs a schema change of
+  issue keys); planned with the Jira step.
+- Step 6b (user request): dashboard has 2 tabs. **Timeline** (first): one person's tickets as
+  bars over time (`server/timeline.js`, `public/timeline.js`, `/api/timeline`; admin picks a
+  person, a user always gets their own). "Worked on" = logged time OR changed status OR
+  assigned at any time (table `assignments`); a comment alone does NOT count (user's rule).
+  **Overview** (second): the old dashboard. Done (user OK 2026-11-05).
+- Step 6c: Jira tokens per user on the Users page. Done (user OK 2026-11-05).
+- Next: **step 6d**, read-only Jira sync with each user's tokens (tickets, status history,
+  assignment history, worklogs, comments; ~every 30 min + Refresh button; projects identified
+  by site + key). Then step 7 (harden + deploy).
 
 ## Known issues to raise or fix next (user has not decided yet)
-1. **Jira export cap:** FIXED (not yet committed). The preview warns when a file has exactly
+1. **Jira export cap:** FIXED (committed). The preview warns when a file has exactly
    1,000 or 10,000 tickets (`EXPORT_LIMITS` in `server/data-routes.js`).
-2. **Stale preview:** FIXED (not yet committed). An open preview re-runs after a project is removed.
+2. **Stale preview:** FIXED (committed). An open preview re-runs after a project is removed.
 3. **Empty "Jira person" list:** it lists assignees from loaded tickets. It was empty because
    all projects had been removed and the real export was not imported yet. Not a bug.
 

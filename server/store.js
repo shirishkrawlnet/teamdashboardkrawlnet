@@ -5,7 +5,7 @@
 //     issues: [{ key, project, summary, type, priority, status, statusCategory,
 //                assignee, created, updated, statusSince, estimateHours, loggedHours,
 //                history: [{ at, from, to, author }], comments: [{ at, author, body }],
-//                worklogs: [{ at, author, hours }] }] }
+//                worklogs: [{ at, author, hours }], assignments: [{ at, from, to }] }] }
 //
 // Saving replaces every project in the data (old issues of that project are removed),
 // so loading the same file twice is safe. Projects not in the data are left alone.
@@ -35,12 +35,14 @@ function saveData(db, data, now = Date.now()) {
   const q = {
     delProject: db.prepare("DELETE FROM projects WHERE key = ?"),
     addProject: db.prepare("INSERT INTO projects (key, name, source, loaded_at) VALUES (?, ?, ?, ?)"),
+    // Fills in a person's role/team only where none is set yet, so an admin's edits are kept
     addMember: db.prepare(`INSERT INTO members (name, role, team) VALUES (?, ?, ?)
-      ON CONFLICT(name) DO UPDATE SET role = COALESCE(excluded.role, role), team = COALESCE(excluded.team, team)`),
+      ON CONFLICT(name) DO UPDATE SET role = COALESCE(role, excluded.role), team = COALESCE(team, excluded.team)`),
     addIssue: db.prepare(`INSERT INTO issues (key, project_key, summary, type, priority, status, status_category,
       assignee, created, updated, status_since, estimate_hours, logged_hours)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
     addChange: db.prepare("INSERT INTO status_changes (issue_key, at, from_status, to_status, author) VALUES (?, ?, ?, ?, ?)"),
+    addAssignment: db.prepare("INSERT INTO assignments (issue_key, at, from_name, to_name) VALUES (?, ?, ?, ?)"),
     addComment: db.prepare("INSERT INTO comments (issue_key, at, author, body) VALUES (?, ?, ?, ?)"),
     addWorklog: db.prepare("INSERT INTO worklogs (issue_key, at, author, hours) VALUES (?, ?, ?, ?)"),
   };
@@ -60,6 +62,11 @@ function saveData(db, data, now = Date.now()) {
       q.addIssue.run(i.key, i.project, i.summary, n(i.type), n(i.priority), i.status, i.statusCategory,
         n(i.assignee), i.created, i.updated, i.statusSince, n(i.estimateHours), i.loggedHours || 0);
       for (const h of i.history || []) q.addChange.run(i.key, h.at, n(h.from), h.to, n(h.author));
+      for (const a of i.assignments || []) {
+        q.addAssignment.run(i.key, a.at, n(a.from), n(a.to));
+        // Earlier assignees are people too, even if they no longer have a ticket
+        for (const name of [a.from, a.to]) if (name) q.addMember.run(name, null, null);
+      }
       for (const c of i.comments || []) q.addComment.run(i.key, c.at, n(c.author), c.body);
       for (const w of i.worklogs || []) q.addWorklog.run(i.key, w.at, n(w.author), w.hours);
     }
@@ -71,10 +78,13 @@ function saveData(db, data, now = Date.now()) {
   }
 }
 
-// People who no longer have any ticket (e.g. after removing fake data) are dropped,
-// unless a login is linked to them
+// People who no longer have any ticket, now or earlier (e.g. after removing fake data), are
+// dropped, unless a login is linked to them or an admin edited them
 function pruneMembers(db) {
-  db.prepare(`DELETE FROM members WHERE name NOT IN (SELECT assignee FROM issues WHERE assignee IS NOT NULL)
+  db.prepare(`DELETE FROM members WHERE edited = 0
+    AND name NOT IN (SELECT assignee FROM issues WHERE assignee IS NOT NULL)
+    AND name NOT IN (SELECT to_name FROM assignments WHERE to_name IS NOT NULL)
+    AND name NOT IN (SELECT from_name FROM assignments WHERE from_name IS NOT NULL)
     AND name NOT IN (SELECT member_name FROM users WHERE member_name IS NOT NULL)`).run();
 }
 

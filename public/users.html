@@ -5,12 +5,23 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Team Status Users</title>
 <link rel="stylesheet" href="/app.css">
+<style>
+tr.jira-row > td { background: var(--surface-2); white-space: normal; padding: 12px 16px 16px; }
+.jira-row h3 { font-size: 13px; margin: 0 0 8px; }
+.jira-list { width: 100%; margin-bottom: 12px; }
+.jira-list td { background: var(--surface); font-size: 13px; }
+.ok { color: var(--good); }
+.bad { color: var(--bad); }
+.jira-add { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 0 12px; align-items: end; }
+.jira-add .btn { margin-bottom: 12px; }
+.hint { font-size: 12px; color: var(--muted); margin: 0; }
+</style>
 </head>
 <body>
 <header>
   <div class="bar">
     <h1>Users</h1>
-    <nav class="nav"><span class="me" id="me"></span><a href="/">Dashboard</a><a href="/data">Data</a><a href="/account">My account</a>
+    <nav class="nav"><span class="me" id="me"></span><a href="/">Dashboard</a><a href="/data">Data</a><a href="/settings">Settings</a><a href="/account">My account</a>
       <button class="link" id="logout">Log out</button></nav>
   </div>
 </header>
@@ -41,7 +52,8 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const say = (id, text, ok) => { $(id).textContent = text; $(id).className = "msg " + (ok ? "good" : "bad"); };
 const when = ts => ts ? new Date(ts).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "never";
-let state = { users: [], members: [], me: null };
+let state = { users: [], members: [], me: null, conns: [], keyReady: false };
+const openJira = new Set();
 
 async function api(method, url, body) {
   const res = await fetch(url, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body && JSON.stringify(body) });
@@ -74,15 +86,44 @@ function render() {
           ${u.role === "user" && !u.member ? `<div class="muted" style="font-size:11px">sees no tickets until set</div>` : ""}</td>
         <td class="muted">${when(u.lastLogin)}</td>
         <td>${u.active ? "Active" : "Disabled"}</td>
-        <td><div class="actions"><button class="link" data-a="reset">Reset password</button>
+        <td><div class="actions"><button class="link" data-a="jira">${openJira.has(u.id) ? "▼" : "▶"} Jira tokens (${
+            state.conns.filter(c => c.userId === u.id).length})</button>
+          <button class="link" data-a="reset">Reset password</button>
           ${self ? "" : `<button class="link" data-a="toggle">${u.active ? "Disable" : "Enable"}</button>`}</div></td>
-      </tr>`;
+      </tr>` + (openJira.has(u.id) ? jiraRow(u) : "");
     }).join("") + "</tbody>";
 }
 
+// A user's Jira API tokens: list with Test/Delete, and a form to add one
+function jiraRow(u) {
+  const mine = state.conns.filter(c => c.userId === u.id);
+  const list = mine.length ? `<table class="jira-list"><thead><tr><th>Name</th><th>Jira site</th><th>Jira account</th><th>Token</th>
+      <th>Projects</th><th>Last test</th><th></th></tr></thead><tbody>` + mine.map(c => `<tr>
+      <td><b>${esc(c.label)}</b></td><td>${esc(c.baseUrl.replace("https://", ""))}</td><td>${esc(c.email)}</td>
+      <td class="muted">${esc(c.tokenHint)}</td><td>${c.projects.length ? esc(c.projects.join(", ")) : `<span class="muted">all it can see</span>`}</td>
+      <td>${c.testedAt ? `<span class="${c.testOk ? "ok" : "bad"}" title="${esc(when(c.testedAt))}">${esc(c.testMessage)}</span>` : `<span class="muted">not tested</span>`}</td>
+      <td><div class="actions"><button class="link" data-a="test" data-conn="${c.id}">Test</button>
+        <button class="link" data-a="del" data-conn="${c.id}">Delete</button></div></td></tr>`).join("") + "</tbody></table>"
+    : `<p class="hint" style="margin-bottom:10px">No Jira tokens for ${esc(u.name)} yet.</p>`;
+  const form = state.keyReady ? `<form class="jira-add" data-user="${u.id}" autocomplete="off">
+      <label>Name <input name="label" placeholder="e.g. Krawlnet Jira" required></label>
+      <label>Jira site <input name="baseUrl" placeholder="https://company.atlassian.net" required></label>
+      <label>Jira account email <input name="email" type="email" value="${esc(u.email)}" required></label>
+      <label>API token <input name="token" type="password" autocomplete="new-password" required></label>
+      <label>Projects (optional) <input name="projects" placeholder="PROF, AMAZON"></label>
+      <button class="btn">Add token</button></form>
+      <p class="hint">Create the token in Jira: <b>id.atlassian.com → Security → API tokens</b>, logged in as this user.
+        The token is saved encrypted and never shown again. The app only reads from Jira; it never changes anything there.
+        Leave Projects empty to use the token for every project it can see.</p>`
+    : `<div class="msg bad">Before saving tokens, create the encryption key: stop the app (Ctrl+C), run
+       <b>npm run make-key</b>, then <b>npm run dev</b> again.</div>`;
+  return `<tr class="jira-row" data-id="${u.id}"><td colspan="7"><h3>Jira tokens for ${esc(u.name)}</h3>
+    <div class="msg" id="jira-msg-${u.id}" role="alert"></div>${list}${form}</td></tr>`;
+}
+
 async function load() {
-  const [{ user }, data] = await Promise.all([api("GET", "/api/me"), api("GET", "/api/users")]);
-  state = { users: data.users, members: data.members, me: user };
+  const [{ user }, data, jira] = await Promise.all([api("GET", "/api/me"), api("GET", "/api/users"), api("GET", "/api/jira-connections")]);
+  state = { users: data.users, members: data.members, me: user, conns: jira.connections, keyReady: jira.keyReady };
   $("me").textContent = `${user.name} (admin)`;
   render();
 }
@@ -120,6 +161,11 @@ $("list").addEventListener("click", e => {
   if (!b) return;
   const id = Number(b.closest("tr").dataset.id);
   const u = state.users.find(x => x.id === id);
+  if (b.dataset.a === "jira") {
+    openJira.has(id) ? openJira.delete(id) : openJira.add(id);
+    return render();
+  }
+  if (b.dataset.a === "test" || b.dataset.a === "del") return jiraAction(id, b);
   if (b.dataset.a === "toggle") {
     if (u.active && !confirm(`Disable ${u.name}? They will be logged out and cannot log in.`)) return;
     change(id, { active: !u.active }, `${u.name} is now ${u.active ? "disabled" : "active"}.`);
@@ -129,7 +175,39 @@ $("list").addEventListener("click", e => {
   }
 });
 
-$("logout").onclick = async () => { await fetch("/api/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }); location.href = "/login"; };
+async function jiraAction(userId, b) {
+  const c = state.conns.find(x => x.id === Number(b.dataset.conn));
+  const msgId = `jira-msg-${userId}`;
+  if (b.dataset.a === "del") {
+    if (!confirm(`Delete the Jira token "${c.label}"? (It is only removed from this app; the token itself stays valid in Jira until you revoke it there.)`)) return;
+    try { await api("DELETE", `/api/jira-connections/${c.id}`, {}); } catch (err) { return say(msgId, err.message); }
+    await load();
+    return say(`jira-msg-${userId}`, `Deleted "${c.label}". To stop it working completely, also revoke it at id.atlassian.com.`, true);
+  }
+  b.disabled = true;
+  b.textContent = "Testing…";
+  try {
+    const { connection } = await api("POST", `/api/jira-connections/${c.id}/test`, {});
+    await load();
+    say(`jira-msg-${userId}`, connection.testMessage, connection.testOk);
+  } catch (err) { say(msgId, err.message); b.disabled = false; b.textContent = "Test"; }
+}
+
+$("list").addEventListener("submit", async e => {
+  const form = e.target.closest("form.jira-add");
+  if (!form) return;
+  e.preventDefault();
+  const userId = Number(form.dataset.user);
+  const f = form.elements;
+  try {
+    const { connection } = await api("POST", "/api/jira-connections", { userId, label: f.label.value, baseUrl: f.baseUrl.value,
+      email: f.email.value, token: f.token.value, projects: f.projects.value });
+    await load();
+    say(`jira-msg-${userId}`, `Saved "${connection.label}". Click Test to check it.`, true);
+  } catch (err) { say(`jira-msg-${userId}`, err.message); }
+});
+
+$("logout").onclick =async () => { await fetch("/api/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }); location.href = "/login"; };
 
 load().catch(err => say("list-msg", err.message));
 </script>

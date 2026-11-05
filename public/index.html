@@ -149,8 +149,52 @@ tr.detail td { background: var(--surface-2); padding: 4px 10px 12px 50px; white-
 
 footer { max-width: 1240px; margin: 0 auto; padding: 4px 16px 28px; color: var(--muted); font-size: 12px; }
 
+/* Tabs */
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); }
+.tabs button { background: none; border: 0; border-bottom: 2px solid transparent; padding: 8px 14px; margin-bottom: -1px;
+  cursor: pointer; color: var(--muted); font-weight: 500; }
+.tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+.pane { display: grid; gap: 16px; min-width: 0; }
+.pane[hidden] { display: none; }
+
+/* Timeline tab */
+.tl-top { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: baseline; justify-content: space-between; }
+.tl-controls { display: flex; flex-wrap: wrap; gap: 8px; }
+.tl-controls select { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; max-width: 100%; }
+.tl-summary { color: var(--text-2); margin: 4px 0 10px; }
+.tl-summary b { color: var(--text); }
+.tl-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; color: var(--text-2); margin-bottom: 12px; }
+.tl-legend i { display: inline-block; vertical-align: middle; margin-right: 6px; }
+.lg-own { width: 18px; height: 4px; border-radius: 2px; background: var(--text); }
+.lg-log { width: 8px; height: 8px; border-radius: 50%; background: var(--surface); border: 2px solid var(--text); }
+.lg-move { width: 0; height: 0; border-left: 5px solid transparent; border-right: 5px solid transparent; border-bottom: 8px solid var(--text); }
+.lg-hand { width: 2px; height: 12px; background: var(--s-blocked); }
+.tl-row { display: grid; grid-template-columns: minmax(150px, 300px) 1fr; gap: 12px; align-items: center;
+  padding: 8px 0; border-top: 1px solid var(--border); cursor: pointer; }
+.tl-row:hover:not(.tl-axis) { background: var(--surface-2); }
+.tl-axis { border-top: 0; cursor: default; padding: 0 0 4px; font-size: 11px; color: var(--muted); }
+.tl-label { min-width: 0; font-size: 13px; }
+.tl-sum { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl-meta { font-size: 12px; color: var(--muted); }
+.tl-now b { color: var(--text); font-weight: 600; }
+.tl-now.mine { color: var(--s-done); }
+.tl-chart { position: relative; height: 34px; min-width: 0; }
+.tl-axis .tl-chart { height: 16px; }
+.tl-axis .tl-chart span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.tl-axis .tl-chart span:last-child { transform: translateX(-100%); }
+.tl-chart i { position: absolute; display: block; }
+.tl-grid { top: 0; bottom: 0; width: 1px; background: var(--border); }
+.tl-seg { top: 6px; height: 12px; border-radius: 3px; opacity: .9; }
+.tl-own { top: 24px; height: 4px; border-radius: 2px; background: var(--text); }
+.tl-own.guess { background: repeating-linear-gradient(90deg, var(--text) 0 6px, transparent 6px 10px); opacity: .6; }
+.tl-log { top: 7px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: var(--surface); border: 2px solid var(--text); }
+.tl-move { top: 22px; width: 0; height: 0; margin-left: -5px; border-left: 5px solid transparent; border-right: 5px solid transparent; border-bottom: 8px solid var(--text); }
+.tl-hand { top: 2px; height: 30px; width: 2px; margin-left: -1px; background: var(--s-blocked); }
+.tl-note { font-size: 12px; margin: 10px 0 0; }
+
 @media (max-width: 860px) {
   .filters input { width: 140px; }
+  .tl-row { grid-template-columns: 130px 1fr; }
 }
 </style>
 </head>
@@ -160,7 +204,7 @@ footer { max-width: 1240px; margin: 0 auto; padding: 4px 16px 28px; color: var(-
     <div>
       <h1><span id="title">Team Status Overview</span> <span class="tag" id="source-tag"></span></h1>
       <div class="sub"><span id="snapshot"></span> · <span id="me"></span> ·
-        <span id="admin-links" hidden><a href="/data">Data</a> · <a href="/users">Users</a> ·</span>
+        <span id="admin-links" hidden><a href="/data">Data</a> · <a href="/users">Users</a> · <a href="/settings">Settings</a> ·</span>
         <a href="/account">My account</a> · <button class="link" id="logout">Log out</button></div>
     </div>
     <div class="filters">
@@ -172,8 +216,14 @@ footer { max-width: 1240px; margin: 0 auto; padding: 4px 16px 28px; color: var(-
 </header>
 
 <main>
+  <nav class="tabs" role="tablist">
+    <button role="tab" id="tab-btn-timeline" data-tab="timeline" aria-selected="true">Timeline</button>
+    <button role="tab" id="tab-btn-overview" data-tab="overview" aria-selected="false">Overview</button>
+  </nav>
+  <div class="pane" id="tab-timeline" role="tabpanel"></div>
+  <div class="pane" id="tab-overview" role="tabpanel" hidden>
   <section class="card summary">
-    <h2>Summary <small>last 14 days</small></h2>
+    <h2>Summary <small class="period">last 14 days</small></h2>
     <div id="summary"></div>
   </section>
 
@@ -190,23 +240,25 @@ footer { max-width: 1240px; margin: 0 auto; padding: 4px 16px 28px; color: var(-
   </section>
 
   <section class="card">
-    <h2>Project summary <small>last 14 days</small></h2>
+    <h2>Project summary <small class="period">last 14 days</small></h2>
     <div class="pgrid" id="projects"></div>
   </section>
 
   <section class="card">
-    <h2>Needs attention <small>blocked, or no update in 3+ days</small></h2>
+    <h2>Needs attention <small>blocked, or no update in <span id="stale-days">3</span>+ days</small></h2>
     <ul class="att" id="attention"></ul>
   </section>
+  </div>
 </main>
 <div id="modal-root"></div>
-<footer>Shows open tickets and tickets closed in the last 14 days. Jira statuses are grouped into columns automatically.
+<footer>Shows open tickets and tickets closed in the last <span class="period-days">14</span> days. Jira statuses are grouped into columns
+  automatically (admins can change this on the Settings page).
   Iterations count moves from QA back to dev and need status history, which a Jira CSV export does not include.
   This app never changes anything in Jira.</footer>
 
 <script type="module">
+import { initTimeline } from "/timeline.js";
 const H = 3600e3, D = 24 * H;
-const STALE_DAYS = 3, WIP_LIMIT = 4;
 const $ = id => document.getElementById(id);
 
 // ---- data from the server (SQLite: fake data and/or Jira CSV imports)
@@ -243,15 +295,40 @@ if (!IS_ADMIN) {
   $("f-team").hidden = $("f-search").hidden = true;
   $("members-title").textContent = "My work";
 }
+if (IS_ADMIN && !DATA.tickets.length) {
+  stop(`No tickets yet. <a href="/data">Upload a Jira CSV export</a> on the Data page (or run <b>npm run load-fake</b> for demo data).`);
+}
+if (!IS_ADMIN && !USER.member) {
+  stop(`Your login is not linked to a Jira person yet. Ask your admin to set it on the Users page.`);
+}
+// A user with nothing assigned now can still have past tickets on the Timeline tab
+// (the Overview sections are hidden, not removed: the code below still fills them in)
 if (!DATA.tickets.length) {
-  stop(IS_ADMIN
-    ? `No tickets yet. <a href="/data">Upload a Jira CSV export</a> on the Data page (or run <b>npm run load-fake</b> for demo data).`
-    : USER.member
-      ? `No open or recent tickets are assigned to <b>${escText(USER.member)}</b>.`
-      : `Your login is not linked to a Jira person yet. Ask your admin to set it on the Users page.`);
+  for (const el of $("tab-overview").children) el.style.display = "none";
+  $("tab-overview").insertAdjacentHTML("afterbegin", `<section class="card"><div class="empty">No open or recent tickets are
+    assigned to <b>${escText(USER.member)}</b> right now. The Timeline tab shows tickets you worked on before.</div></section>`);
 }
 
+// ---- tabs: Timeline (one person's tickets over time) and Overview (team status)
+function showTab(name) {
+  for (const b of document.querySelectorAll(".tabs button")) b.setAttribute("aria-selected", String(b.dataset.tab === name));
+  $("tab-timeline").hidden = name !== "timeline";
+  $("tab-overview").hidden = name !== "overview";
+  // The project/team/member filters at the top belong to the Overview tab
+  document.querySelector(".filters").style.visibility = name === "overview" ? "visible" : "hidden";
+  try { localStorage.setItem("tab", name); } catch {}
+}
+document.querySelector(".tabs").onclick = e => { const b = e.target.closest("button[data-tab]"); if (b) showTab(b.dataset.tab); };
+let startTab = "timeline";
+try { if (localStorage.getItem("tab") === "overview") startTab = "overview"; } catch {}
+showTab(startTab);
+
 const NOW = DATA.now;
+// Set by an admin on the Settings page
+const STALE_DAYS = DATA.settings.staleDays, WIP_LIMIT = DATA.settings.wipLimit;
+document.querySelectorAll(".period").forEach(el => { el.textContent = `last ${DATA.days} days`; });
+document.querySelectorAll(".period-days").forEach(el => { el.textContent = DATA.days; });
+$("stale-days").textContent = STALE_DAYS;
 const STATUSES = DATA.statuses;
 const SNAME = Object.fromEntries(STATUSES.map(s => [s.id, s.name]));
 const OPEN = STATUSES.filter(s => s.id !== "done").map(s => s.id);
@@ -264,6 +341,7 @@ const TEAMS = [...new Set(MEMBERS.map(m => m.team))].sort();
 const NO_HISTORY = TICKETS.filter(t => !t.hasHistory).length;
 const SOURCE_LABEL = { fake: "fake data", csv: "Jira CSV export", jira: "Jira" };
 $("source-tag").textContent = DATA.sources.map(s => SOURCE_LABEL[s] || s).join(" + ");
+$("source-tag").hidden = !DATA.sources.length;
 
 // ---- helpers
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -358,11 +436,11 @@ function render() {
   const over = pctOver(logged, est);
   const comments = sumOf(tix, t => t.comments.length);
   $("kpis").innerHTML = [
-    ["Tickets worked", tix.filter(isWorked).length, `of ${tix.length} tickets, last 14 days`],
+    ["Tickets worked", tix.filter(isWorked).length, `of ${tix.length} tickets, last ${DATA.days} days`],
     ["Open tickets", open.length, `${members.length} members`],
     ["In progress", open.filter(t => ACTIVE.has(t.status)).length, "dev, review, QA"],
     ["Blocked", blocked, blocked ? "needs unblocking" : "all clear", blocked ? "bad" : ""],
-    ["No update 3+ days", stale, "open, not blocked"],
+    [`No update ${STALE_DAYS}+ days`, stale, "open, not blocked"],
     ["Done last 7 days", done7, "closed tickets"],
     ["Rework iterations", iters, NO_HISTORY ? `QA to dev; n/a for ${NO_HISTORY} CSV tickets` : "sent back from QA to dev"],
     ["Time logged", hrs(logged), `${over >= 0 ? "+" : ""}${over}% vs ${hrs(est)} estimate`],
@@ -628,12 +706,16 @@ function openTicket(key) {
   ];
   const thread = [...t.comments].reverse().map(c => `<div class="cmt">
     <div class="h"><b>${esc(c.author || "Unknown")}</b> · ${fmtDT(c.at)}</div>${esc(c.text)}</div>`).join("");
+  // Opened from the Timeline tab: who had the ticket over time
+  const owners = (t.handovers || []).map(h => `<div class="cmt"><div class="h">${fmtDT(h.at)}</div>${
+    h.from ? `${esc(h.from)} → <b>${esc(h.to || "unassigned")}</b>` : `Assigned to <b>${esc(h.to || "nobody")}</b>`}</div>`).join("");
   $("modal-root").innerHTML = `<div class="overlay" data-close>
     <div class="modal" role="dialog" aria-modal="true" aria-label="${t.key}">
       <button class="close" data-close>Close</button>
       <h3>${t.key} · ${esc(t.summary)}</h3>
       <div class="muted">${[typePrio(t), jiraLink(t.key, "Open in Jira")].filter(Boolean).join(" · ")}</div>
       <div class="facts">${facts.map(([l, v]) => `<div><span>${l}</span><b>${v}</b></div>`).join("")}</div>
+      ${owners ? `<h4>Assigned to over time</h4>${owners}<div style="height:14px"></div>` : ""}
       <h4>Comments <span class="muted">(newest first)</span></h4>
       ${thread || `<div class="empty">No comments yet.</div>`}
     </div></div>`;
@@ -648,7 +730,8 @@ document.addEventListener("click", e => {
 });
 document.addEventListener("keydown", e => { if (e.key === "Escape") closeModal(); });
 
-render();
+if (TICKETS.length) render();
+initTimeline({ root: $("tab-timeline"), isAdmin: IS_ADMIN, byKey, esc, dot }).load();
 </script>
 </body>
 </html>

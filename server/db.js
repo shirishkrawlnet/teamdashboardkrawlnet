@@ -13,10 +13,23 @@ CREATE TABLE IF NOT EXISTS projects (
   source    TEXT NOT NULL,
   loaded_at INTEGER
 );
+-- edited: an admin changed this person on the Settings page, so imports never overwrite
+-- or remove them. hidden: not on the team; left out of the team dashboard.
 CREATE TABLE IF NOT EXISTS members (
-  name TEXT PRIMARY KEY,
-  role TEXT,
-  team TEXT
+  name   TEXT PRIMARY KEY,
+  role   TEXT,
+  team   TEXT,
+  hidden INTEGER NOT NULL DEFAULT 0,
+  edited INTEGER NOT NULL DEFAULT 0
+);
+-- Admin's choice of dashboard column for a Jira status name (overrides the automatic guess)
+CREATE TABLE IF NOT EXISTS status_map (
+  name     TEXT PRIMARY KEY COLLATE NOCASE,
+  group_id TEXT NOT NULL CHECK (group_id IN ('todo', 'progress', 'review', 'qa', 'blocked', 'done'))
+);
+CREATE TABLE IF NOT EXISTS settings (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS issues (
   key             TEXT PRIMARY KEY,
@@ -42,6 +55,15 @@ CREATE TABLE IF NOT EXISTS status_changes (
   to_status   TEXT NOT NULL,
   author      TEXT
 );
+-- Who a ticket was assigned to over time (from_name/to_name null = unassigned).
+-- Fake data and a future Jira sync have this; a CSV export does not.
+CREATE TABLE IF NOT EXISTS assignments (
+  issue_key TEXT NOT NULL REFERENCES issues(key) ON DELETE CASCADE,
+  at        INTEGER NOT NULL,
+  from_name TEXT,
+  to_name   TEXT
+);
+CREATE INDEX IF NOT EXISTS assignments_issue ON assignments(issue_key);
 CREATE TABLE IF NOT EXISTS comments (
   issue_key TEXT NOT NULL REFERENCES issues(key) ON DELETE CASCADE,
   at        INTEGER NOT NULL,
@@ -66,6 +88,23 @@ CREATE TABLE IF NOT EXISTS users (
   active        INTEGER NOT NULL DEFAULT 1,
   created       INTEGER NOT NULL,
   last_login    INTEGER
+);
+-- Jira API tokens per user (an admin adds them; a user can have several, e.g. per Jira site
+-- or project). token_enc is AES-GCM encrypted with TOKEN_KEY from .env; token_hint is the
+-- last 4 characters, only to tell tokens apart. Used READ-ONLY via server/jira/client.js.
+CREATE TABLE IF NOT EXISTS jira_connections (
+  id           INTEGER PRIMARY KEY,
+  user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  label        TEXT NOT NULL,
+  base_url     TEXT NOT NULL,
+  email        TEXT NOT NULL,
+  token_enc    TEXT NOT NULL,
+  token_hint   TEXT NOT NULL,
+  projects     TEXT,
+  created      INTEGER NOT NULL,
+  tested_at    INTEGER,
+  test_ok      INTEGER,
+  test_message TEXT
 );
 -- Only a hash of the session token is stored, so a copied database cannot be used to log in
 CREATE TABLE IF NOT EXISTS sessions (
@@ -93,6 +132,9 @@ function open(file) {
 function migrate(db) {
   const cols = db.prepare("PRAGMA table_info(projects)").all().map(c => c.name);
   if (!cols.includes("loaded_at")) db.exec("ALTER TABLE projects ADD COLUMN loaded_at INTEGER");
+  const memberCols = db.prepare("PRAGMA table_info(members)").all().map(c => c.name);
+  if (!memberCols.includes("hidden")) db.exec("ALTER TABLE members ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0");
+  if (!memberCols.includes("edited")) db.exec("ALTER TABLE members ADD COLUMN edited INTEGER NOT NULL DEFAULT 0");
 }
 
 function ping(db) {

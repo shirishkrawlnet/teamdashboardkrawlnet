@@ -1,5 +1,6 @@
 const path = require("path");
 require("dotenv").config({ path: path.join(__dirname, "..", ".env") });
+const { parseKey } = require("./secret");
 
 const ROOT = path.join(__dirname, "..");
 const JIRA_KEYS = ["JIRA_BASE_URL", "JIRA_EMAIL", "JIRA_API_TOKEN"];
@@ -37,11 +38,15 @@ function loadConfig(env = process.env, { needJira = false } = {}) {
     jira = { baseUrl, email: val("JIRA_EMAIL"), apiToken: val("JIRA_API_TOKEN") };
   }
 
+  // Encrypts the per-user Jira tokens; optional until someone saves a token (npm run make-key)
+  let tokenKey = null;
+  try { tokenKey = parseKey(val("TOKEN_KEY")); } catch (err) { problems.push(err.message); }
+
   if (problems.length) {
     throw new ConfigError(`Fix your .env file:\n  - ${problems.join("\n  - ")}`);
   }
 
-  return { port, dbFile, jira, jiraLinkBase, sessionHours, secureCookie };
+  return { port, dbFile, jira, jiraLinkBase, sessionHours, secureCookie, tokenKey };
 }
 
 module.exports = { loadConfig, ConfigError };

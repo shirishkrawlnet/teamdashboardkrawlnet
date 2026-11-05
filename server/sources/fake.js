@@ -133,7 +133,23 @@ function makeFakeData({ now = Date.now(), seed = 20261028 } = {}) {
     const comments = thread.map(([author, body], i) =>
       ({ author, body, at: Math.round(created + commentSpan * (i + 1) / (thread.length + 0.3)) }));
 
-    // Split the logged time into a few work entries by the developer
+    // Who had the ticket over time: usually the developer first (sometimes another developer
+    // who handed it over), then QA when it reached QA, ending with the current assignee
+    const assignments = [];
+    let owner = null;
+    const give = (at, to) => { if (to !== owner) { assignments.push({ at: Math.round(at), from: owner, to }); owner = to; } };
+    const qaAt = history.find(h => h.to === STATUSES.qa[0])?.at;
+    if (status === "todo") {
+      if (assignee) give(created, assignee);
+    } else {
+      const handover = rnd() < 0.25;
+      give(created, handover ? pick(devs.filter(d => d !== dev)) : dev);
+      give((created + history[0].at) / 2, dev);
+      if (qaAt && assignee !== dev) give(qaAt, qa);
+      give(since, assignee);
+    }
+
+    // Split the logged time into a few work entries: the developer before QA, QA after
     const worklogs = [];
     if (logged > 0) {
       const parts = Math.min(5, Math.ceil(logged / 2));
@@ -141,7 +157,8 @@ function makeFakeData({ now = Date.now(), seed = 20261028 } = {}) {
       for (let i = 0; i < parts; i++) {
         const hours = i === parts - 1 ? left : Math.round(logged / parts * 4) / 4;
         left = Math.round((left - hours) * 100) / 100;
-        worklogs.push({ at: Math.round(created + span * (i + 1) / (parts + 1)), author: assignee ?? dev, hours });
+        const at = Math.round(created + span * (i + 1) / (parts + 1));
+        worklogs.push({ at, author: qaAt && at >= qaAt ? qa : dev, hours });
       }
     }
 
@@ -151,7 +168,7 @@ function makeFakeData({ now = Date.now(), seed = 20261028 } = {}) {
       type: rnd() < 0.35 ? "Bug" : rnd() < 0.85 ? "Task" : "Story",
       priority: weighted({ High: 1, Medium: 3, Low: 1.4 }),
       status: statusName, statusCategory, assignee, created, updated, statusSince: since,
-      estimateHours: estimate, loggedHours: logged, history, comments, worklogs,
+      estimateHours: estimate, loggedHours: logged, history, comments, worklogs, assignments,
     });
   }
 

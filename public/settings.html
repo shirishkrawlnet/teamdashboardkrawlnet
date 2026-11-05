@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Team Status Settings</title>
+<link rel="stylesheet" href="/app.css">
+<style>
+td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; }
+.changed { font-size: 11px; color: var(--accent); margin-left: 6px; }
+td input[type=text] { padding: 4px 8px; width: 150px; }
+.hint { font-size: 12px; color: var(--muted); margin: -4px 0 12px; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-bottom: 8px; font-size: 13px; }
+.toolbar input[type=search] { padding: 6px 10px; width: 200px; }
+.toolbar label { display: flex; gap: 6px; align-items: center; margin: 0; font-size: 13px; color: var(--text-2); }
+.toolbar label > input { display: inline; width: auto; margin: 0; }
+.nums { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 0 14px; align-items: end; max-width: 820px; }
+.nums .btn { margin-bottom: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <h1>Settings</h1>
+    <nav class="nav"><span class="me" id="me"></span><a href="/">Dashboard</a><a href="/data">Data</a><a href="/users">Users</a>
+      <a href="/account">My account</a><button class="link" id="logout">Log out</button></nav>
+  </div>
+</header>
+<main>
+  <section class="card">
+    <h2>Dashboard numbers</h2>
+    <div class="msg" id="set-msg" role="alert"></div>
+    <form id="settings" class="nums"></form>
+    <p class="hint" style="margin:0">Stale: an open ticket with no update for this many days (not counting blocked ones).
+      WIP limit: more active tickets than this flags a person as "over WIP". Period: closed tickets older than this are left out.</p>
+  </section>
+
+  <section class="card">
+    <h2>Status columns <small id="st-count"></small></h2>
+    <p class="hint">Every Jira status found in your data. Pick a column if the automatic choice is wrong; it applies to all
+      tickets and to rework counting right away.</p>
+    <div class="msg" id="st-msg" role="alert"></div>
+    <div class="scroll"><table id="statuses"></table></div>
+  </section>
+
+  <section class="card">
+    <h2>People <small id="pp-count"></small></h2>
+    <p class="hint">Everyone who is assigned tickets. Set their team and role (used for the Team filter and the team table).
+      <b>Hide</b> people who are not on your team: their tickets are left out of the team dashboard. Changes save when you leave a field.</p>
+    <div class="msg" id="pp-msg" role="alert"></div>
+    <div class="toolbar"><input type="search" id="pp-search" placeholder="Search people…">
+      <label><input type="checkbox" id="pp-hidden"> Show hidden people</label></div>
+    <div class="scroll"><table id="people"></table></div>
+    <datalist id="teams"></datalist><datalist id="roles"></datalist>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const say = (id, text, ok) => { $(id).textContent = text; $(id).className = "msg " + (ok ? "good" : "bad"); };
+const COLORS = { todo: "#8b8f97", progress: "#2f6fd6", review: "#7a5cc7", qa: "#c48a12", blocked: "#c94242", done: "#2e8a57" };
+const CATEGORY = { new: "To Do", indeterminate: "In Progress", done: "Done" };
+let people = [], groups = [];
+
+async function api(method, url, body) {
+  const res = await fetch(url, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body && JSON.stringify(body) });
+  if (res.status === 401) { location.href = "/login?next=/settings"; throw new Error("Please log in"); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Server error ${res.status}`);
+  return data;
+}
+
+// ---- dashboard numbers
+async function loadSettings() {
+  const { settings, limits, labels } = await api("GET", "/api/admin/settings");
+  $("settings").innerHTML = Object.keys(settings).map(k => `<label>${esc(labels[k])}
+      <input type="number" name="${k}" value="${settings[k]}" min="${limits[k][0]}" max="${limits[k][1]}" step="1" required></label>`).join("") +
+    `<button class="btn">Save</button>`;
+}
+$("settings").onsubmit = async e => {
+  e.preventDefault();
+  const body = Object.fromEntries([...new FormData(e.target)].map(([k, v]) => [k, Number(v)]));
+  try {
+    await api("PUT", "/api/admin/settings", body);
+    say("set-msg", "Saved. The dashboard uses the new numbers.", true);
+  } catch (err) { say("set-msg", err.message); }
+};
+
+// ---- status columns
+async function loadStatuses() {
+  const data = await api("GET", "/api/admin/statuses");
+  groups = data.groups;
+  const gname = id => groups.find(g => g.id === id).name;
+  $("st-count").textContent = `${data.statuses.length} statuses`;
+  $("statuses").innerHTML = data.statuses.length ? `<thead><tr><th>Jira status</th><th>Jira category</th><th class="n">Tickets now</th><th>Dashboard column</th></tr></thead><tbody>` +
+    data.statuses.map(s => `<tr><td><span class="dot" style="background:${COLORS[s.group]}"></span>${esc(s.name)}</td>
+      <td class="muted">${esc(CATEGORY[s.category] || (s.tickets ? "–" : "history only"))}</td>
+      <td class="n">${s.tickets}</td>
+      <td><select data-status="${esc(s.name)}">
+        <option value=""${s.override ? "" : " selected"}>Automatic: ${esc(gname(s.auto))}</option>
+        ${groups.map(g => `<option value="${g.id}"${s.override === g.id ? " selected" : ""}>${esc(g.name)}</option>`).join("")}
+      </select>${s.override ? `<span class="changed">set by admin</span>` : ""}</td></tr>`).join("") + "</tbody>"
+    : `<tbody><tr><td class="muted">No tickets loaded yet.</td></tr></tbody>`;
+}
+$("statuses").addEventListener("change", async e => {
+  const sel = e.target.closest("select[data-status]");
+  if (!sel) return;
+  try {
+    await api("PUT", "/api/admin/statuses", { name: sel.dataset.status, group: sel.value || null });
+    say("st-msg", `"${sel.dataset.status}" now goes to ${sel.value ? groups.find(g => g.id === sel.value).name : "its automatic column"}.`, true);
+  } catch (err) { say("st-msg", err.message); }
+  loadStatuses();
+});
+
+// ---- people
+async function loadPeople() {
+  const data = await api("GET", "/api/admin/members");
+  people = data.members;
+  $("teams").innerHTML = data.teams.map(t => `<option value="${esc(t)}">`).join("");
+  $("roles").innerHTML = data.roles.map(r => `<option value="${esc(r)}">`).join("");
+  renderPeople();
+}
+function renderPeople() {
+  const q = $("pp-search").value.trim().toLowerCase(), showHidden = $("pp-hidden").checked;
+  const list = people.filter(p => (showHidden || !p.hidden) && (!q || p.name.toLowerCase().includes(q)));
+  const hiddenCount = people.filter(p => p.hidden).length;
+  $("pp-count").textContent = `${people.length - hiddenCount} on the team` + (hiddenCount ? `, ${hiddenCount} hidden` : "");
+  $("people").innerHTML = list.length ? `<thead><tr><th>Name</th><th class="n">Tickets</th><th class="n">Open</th><th>Team</th><th>Role</th><th>Login</th><th>Hide</th></tr></thead><tbody>` +
+    list.map(p => `<tr data-name="${esc(p.name)}" class="${p.hidden ? "off" : ""}"><td>${esc(p.name)}</td>
+      <td class="n">${p.tickets}</td><td class="n">${p.open}</td>
+      <td><input type="text" data-f="team" list="teams" value="${esc(p.team)}" placeholder="No team"></td>
+      <td><input type="text" data-f="role" list="roles" value="${esc(p.role)}" placeholder="Member"></td>
+      <td class="muted">${esc(p.logins || "–")}</td>
+      <td><input type="checkbox" data-f="hidden"${p.hidden ? " checked" : ""} aria-label="Hide ${esc(p.name)}"></td></tr>`).join("") + "</tbody>"
+    : `<tbody><tr><td class="muted">${people.length ? "Nobody matches." : "No people yet: they come from ticket assignees."}</td></tr></tbody>`;
+}
+$("people").addEventListener("change", async e => {
+  const f = e.target.dataset.f;
+  if (!f) return;
+  const name = e.target.closest("tr").dataset.name;
+  const value = f === "hidden" ? e.target.checked : e.target.value;
+  try {
+    await api("PATCH", "/api/admin/members", { name, [f]: value });
+    say("pp-msg", f === "hidden" ? `${name} is now ${value ? "hidden from" : "shown on"} the team dashboard.` : `Saved ${name}.`, true);
+  } catch (err) { say("pp-msg", err.message); }
+  await loadPeople();
+});
+$("pp-search").oninput = renderPeople;
+$("pp-hidden").onchange = renderPeople;
+
+$("logout").onclick = async () => { await fetch("/api/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }); location.href = "/login"; };
+api("GET", "/api/me").then(({ user }) => { $("me").textContent = `${user.name} (admin)`; });
+Promise.all([loadSettings(), loadStatuses(), loadPeople()]).catch(err => say("set-msg", err.message));
+</script>
+</body>
+</html>

@@ -1,6 +1,7 @@
 // Sorts Jira status names into the dashboard's columns.
 // Jira teams name statuses freely ("Ready for QA", "Peer Review", "On Hold"...), so we use
-// Jira's status category first and then the name. Step 6 adds manual fixes in the admin screen.
+// Jira's status category first and then the name. An admin can override any status on the
+// Settings page (table status_map); makeGrouper applies those overrides.
 
 const GROUPS = [
   { id: "todo", name: "To Do" },
@@ -28,9 +29,19 @@ function groupFor(name, category = null) {
   return "progress";
 }
 
-// Rework: how many times a ticket moved from QA back to development
-function countRework(history) {
-  return history.filter(h => groupFor(h.from) === "qa" && ["progress", "todo"].includes(groupFor(h.to))).length;
+// Admin overrides: Map of lower-case status name -> group id
+function loadStatusMap(db) {
+  return new Map(db.prepare("SELECT name, group_id FROM status_map").all().map(r => [r.name.toLowerCase(), r.group_id]));
 }
 
-module.exports = { GROUPS, groupFor, countRework };
+// groupFor with the admin's overrides applied first
+function makeGrouper(overrides = new Map()) {
+  return (name, category = null) => overrides.get(String(name || "").toLowerCase()) || groupFor(name, category);
+}
+
+// Rework: how many times a ticket moved from QA back to development
+function countRework(history, group = groupFor) {
+  return history.filter(h => group(h.from) === "qa" && ["progress", "todo"].includes(group(h.to))).length;
+}
+
+module.exports = { GROUPS, groupFor, loadStatusMap, makeGrouper, countRework };

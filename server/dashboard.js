@@ -1,25 +1,33 @@
 // Builds everything the dashboard page needs in one response.
-const { GROUPS, groupFor, countRework } = require("./statuses");
+const { GROUPS, loadStatusMap, makeGrouper, countRework } = require("./statuses");
+const { getSettings } = require("./settings");
 
 const D = 24 * 3600e3;
 
-// Tickets shown: every open ticket, plus tickets closed in the last `days` days.
+// Tickets shown: every open ticket, plus tickets closed in the last `days` days
+// (default: the Settings page value).
 // onlyMember (a Jira assignee name) limits everything to that person's own tickets;
-// leave it undefined for the full team view (admins).
-function getDashboard(db, { now = Date.now(), days = 14, onlyMember } = {}) {
+// leave it undefined for the full team view (admins), which leaves out hidden people.
+function getDashboard(db, { now = Date.now(), days, onlyMember } = {}) {
+  const settings = getSettings(db);
+  days = days || settings.days;
   const cutoff = now - days * D;
   const mine = onlyMember !== undefined;
+  const group = makeGrouper(loadStatusMap(db));
+  const hidden = new Set(mine ? [] : db.prepare("SELECT name FROM members WHERE hidden = 1").all().map(m => m.name));
+
   const rows = db.prepare(`
     SELECT i.key, i.project_key, i.summary, i.type, i.priority, i.status, i.status_category, i.assignee,
            i.created, i.updated, i.status_since, i.estimate_hours, i.logged_hours, p.source
     FROM issues i JOIN projects p ON p.key = i.project_key
     WHERE (i.status_category <> 'done' OR i.status_since >= ? OR i.updated >= ?)
       ${mine ? "AND i.assignee = ?" : ""}
-    ORDER BY i.key`).all(cutoff, cutoff, ...(mine ? [onlyMember] : []));
+    ORDER BY i.key`).all(cutoff, cutoff, ...(mine ? [onlyMember] : []))
+    .filter(r => !hidden.has(r.assignee));
 
   const byKey = new Map(rows.map(r => [r.key, {
     key: r.key, project: r.project_key, summary: r.summary, type: r.type, priority: r.priority,
-    assignee: r.assignee, status: groupFor(r.status, r.status_category), statusName: r.status,
+    assignee: r.assignee, status: group(r.status, r.status_category), statusName: r.status,
     created: r.created, updated: r.updated, since: r.status_since,
     estimate: r.estimate_hours, logged: r.logged_hours, iterations: 0,
     // A CSV export has no status history, so rework is unknown for those tickets
@@ -32,7 +40,7 @@ function getDashboard(db, { now = Date.now(), days = 14, onlyMember } = {}) {
     if (!history.has(h.issue_key)) history.set(h.issue_key, []);
     history.get(h.issue_key).push({ from: h.from_status, to: h.to_status });
   }
-  for (const [key, list] of history) byKey.get(key).iterations = countRework(list);
+  for (const [key, list] of history) byKey.get(key).iterations = countRework(list, group);
   for (const c of db.prepare("SELECT issue_key, at, author, body FROM comments ORDER BY at").all()) {
     byKey.get(c.issue_key)?.comments.push({ author: c.author, text: c.body, at: c.at });
   }
@@ -44,11 +52,12 @@ function getDashboard(db, { now = Date.now(), days = 14, onlyMember } = {}) {
   const assignees = new Set(tickets.map(t => t.assignee).filter(Boolean));
   // Everyone with a ticket in view, plus known team members (who may have nothing open)
   const members = db.prepare("SELECT name, role, team FROM members ORDER BY name").all()
-    .filter(m => mine ? m.name === onlyMember : assignees.has(m.name) || m.team)
+    .filter(m => mine ? m.name === onlyMember : !hidden.has(m.name) && (assignees.has(m.name) || m.team))
     .map(m => ({ id: m.name, name: m.name, role: m.role || "Member", team: m.team || "No team" }));
 
   return {
     now, days, statuses: GROUPS, projects, members, tickets,
+    settings: { staleDays: settings.staleDays, wipLimit: settings.wipLimit },
     sources: [...new Set(projects.map(p => p.source))],
   };
 }

@@ -1,0 +1,143 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const db = require("../server/db");
+const users = require("../server/users");
+const { saveData, removeProjects } = require("../server/store");
+const { makeFakeData } = require("../server/sources/fake");
+const { getSettings, saveSettings } = require("../server/settings");
+const { makeGrouper, countRework } = require("../server/statuses");
+const { getDashboard } = require("../server/dashboard");
+const { createApp } = require("../server/index");
+
+const PW = "correct horse battery";
+const NOW = new Date(2026, 10, 2, 12, 0).getTime();
+const D = 24 * 3600e3;
+
+test("settings have defaults and only accept sensible whole numbers", () => {
+  const conn = db.open(":memory:");
+  assert.deepEqual(getSettings(conn), { staleDays: 3, wipLimit: 4, days: 14 });
+  assert.deepEqual(saveSettings(conn, { staleDays: 5, unknown: 9 }), { staleDays: 5, wipLimit: 4, days: 14 });
+  assert.throws(() => saveSettings(conn, { days: 0 }), /from 1 to 365/);
+  assert.throws(() => saveSettings(conn, { wipLimit: 2.5 }), /whole number/);
+  assert.equal(getSettings(conn).staleDays, 5);
+});
+
+test("the dashboard period comes from settings", () => {
+  const conn = db.open(":memory:");
+  const issue = (key, at) => ({ key, project: "A", summary: "x", status: "Done", statusCategory: "done", created: at, updated: at, statusSince: at });
+  saveData(conn, { source: "csv", projects: [{ key: "A" }], issues: [issue("A-1", NOW - 20 * D), issue("A-2", NOW - 2 * D)] });
+  assert.equal(getDashboard(conn, { now: NOW }).tickets.length, 1);
+  saveSettings(conn, { days: 30 });
+  const dash = getDashboard(conn, { now: NOW });
+  assert.equal(dash.tickets.length, 2);
+  assert.equal(dash.days, 30);
+  assert.deepEqual(dash.settings, { staleDays: 3, wipLimit: 4 });
+});
+
+test("admin status choices win over the automatic guess, also for rework", () => {
+  const group = makeGrouper(new Map([["dev testing", "progress"], ["in qa", "review"]]));
+  assert.equal(group("Dev Testing", "indeterminate"), "progress", "would be qa automatically");
+  assert.equal(group("Ready for QA", "indeterminate"), "qa", "no override: automatic");
+  // With In QA moved to Code Review, going back from it is no longer rework
+  assert.equal(countRework([{ from: "In QA", to: "In Progress" }], group), 0);
+  assert.equal(countRework([{ from: "In QA", to: "In Progress" }]), 1);
+});
+
+test("hidden people and their tickets are left out of the team view only", () => {
+  const conn = db.open(":memory:");
+  saveData(conn, makeFakeData({ now: NOW }));
+  conn.prepare("UPDATE members SET hidden = 1, edited = 1 WHERE name = 'Asha Patil'").run();
+  const team = getDashboard(conn, { now: NOW });
+  assert.ok(!team.members.some(m => m.name === "Asha Patil"));
+  assert.ok(!team.tickets.some(t => t.assignee === "Asha Patil"));
+  // Asha herself still sees her own tickets
+  assert.ok(getDashboard(conn, { now: NOW, onlyMember: "Asha Patil" }).tickets.length > 0);
+});
+
+test("admin edits to people survive re-imports and removing all projects", () => {
+  const conn = db.open(":memory:");
+  saveData(conn, makeFakeData({ now: NOW }));
+  conn.prepare("UPDATE members SET team = 'Platform', role = 'Architect', edited = 1 WHERE name = 'Asha Patil'").run();
+  saveData(conn, makeFakeData({ now: NOW }));
+  assert.deepEqual({ ...conn.prepare("SELECT team, role FROM members WHERE name = 'Asha Patil'").get() }, { team: "Platform", role: "Architect" });
+  removeProjects(conn, conn.prepare("SELECT key FROM projects").all().map(p => p.key));
+  assert.deepEqual(conn.prepare("SELECT name FROM members").all().map(m => m.name), ["Asha Patil"]);
+});
+
+// ---- through the web server
+async function withServer(fn) {
+  const conn = db.open(":memory:");
+  saveData(conn, makeFakeData());
+  users.createUser(conn, { email: "boss@x.com", name: "Boss", role: "admin", password: PW });
+  users.createUser(conn, { email: "asha@x.com", name: "Asha", role: "user", member: "Asha Patil", password: PW });
+  const server = createApp(conn).listen(0);
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const call = (p, { method = "GET", body, cookie } = {}) => fetch(base + p, {
+    method, redirect: "manual",
+    headers: { ...(body ? { "Content-Type": "application/json" } : {}), ...(cookie ? { Cookie: cookie } : {}) },
+    body: body && JSON.stringify(body),
+  });
+  const login = async email => (await call("/api/login", { method: "POST", body: { email, password: PW } }))
+    .headers.get("set-cookie").split(";")[0];
+  try { await fn({ call, login, conn }); } finally { server.close(); }
+}
+
+test("only admins can use the settings page and its API", () => withServer(async ({ call, login }) => {
+  const asha = await login("asha@x.com");
+  for (const [method, p, body] of [["GET", "/api/admin/statuses"], ["PUT", "/api/admin/statuses", { name: "Done", group: "qa" }],
+    ["GET", "/api/admin/members"], ["PATCH", "/api/admin/members", { name: "Asha Patil", hidden: true }],
+    ["GET", "/api/admin/settings"], ["PUT", "/api/admin/settings", { days: 99 }]]) {
+    assert.equal((await call(p, { method, body, cookie: asha })).status, 403, `${method} ${p}`);
+    assert.equal((await call(p, { method, body })).status, 401, `${method} ${p} logged out`);
+  }
+  assert.equal((await call("/settings", { cookie: asha })).headers.get("location"), "/");
+  assert.equal((await call("/settings", { cookie: await login("boss@x.com") })).status, 200);
+}));
+
+test("admin lists statuses and moves one to another column", () => withServer(async ({ call, login }) => {
+  const boss = await login("boss@x.com");
+  const list = async () => (await (await call("/api/admin/statuses", { cookie: boss })).json()).statuses;
+  const qa = (await list()).find(s => s.name === "In QA");
+  assert.deepEqual([qa.auto, qa.override, qa.group], ["qa", null, "qa"]);
+  assert.ok(qa.tickets > 0);
+
+  assert.equal((await call("/api/admin/statuses", { method: "PUT", cookie: boss, body: { name: "In QA", group: "review" } })).status, 200);
+  assert.equal((await list()).find(s => s.name === "In QA").group, "review");
+  const dash = await (await call("/api/dashboard", { cookie: boss })).json();
+  assert.ok(dash.tickets.filter(t => t.statusName === "In QA").every(t => t.status === "review"));
+
+  await call("/api/admin/statuses", { method: "PUT", cookie: boss, body: { name: "in qa", group: null } });
+  assert.equal((await list()).find(s => s.name === "In QA").override, null, "back to automatic (name match ignores case)");
+  assert.equal((await call("/api/admin/statuses", { method: "PUT", cookie: boss, body: { name: "In QA", group: "nope" } })).status, 400);
+}));
+
+test("admin sets team, role and hidden for a person", () => withServer(async ({ call, login }) => {
+  const boss = await login("boss@x.com");
+  const patch = body => call("/api/admin/members", { method: "PATCH", cookie: boss, body });
+  assert.equal((await patch({ name: "Asha Patil", team: "Platform", role: "Architect" })).status, 200);
+  assert.equal((await patch({ name: "Neha Rao", hidden: true })).status, 200);
+  assert.equal((await patch({ name: "Nobody", team: "X" })).status, 400);
+  assert.equal((await patch({ name: "Neha Rao", hidden: "yes" })).status, 400);
+
+  const { members, teams } = await (await call("/api/admin/members", { cookie: boss })).json();
+  const asha = members.find(m => m.name === "Asha Patil");
+  assert.deepEqual([asha.team, asha.role, asha.edited, asha.logins], ["Platform", "Architect", true, "asha@x.com"]);
+  assert.ok(teams.includes("Platform"));
+  assert.equal(members.find(m => m.name === "Neha Rao").hidden, true);
+
+  const dash = await (await call("/api/dashboard", { cookie: boss })).json();
+  assert.equal(dash.members.find(m => m.name === "Asha Patil").team, "Platform");
+  assert.ok(!dash.members.some(m => m.name === "Neha Rao"));
+}));
+
+test("admin changes dashboard numbers; bad values are refused", () => withServer(async ({ call, login }) => {
+  const boss = await login("boss@x.com");
+  const res = await call("/api/admin/settings", { method: "PUT", cookie: boss, body: { staleDays: 7, wipLimit: 6, days: 30 } });
+  assert.deepEqual((await res.json()).settings, { staleDays: 7, wipLimit: 6, days: 30 });
+  const dash = await (await call("/api/dashboard", { cookie: boss })).json();
+  assert.equal(dash.days, 30);
+  assert.deepEqual(dash.settings, { staleDays: 7, wipLimit: 6 });
+  const bad = await call("/api/admin/settings", { method: "PUT", cookie: boss, body: { days: 1000 } });
+  assert.equal(bad.status, 400);
+  assert.match((await bad.json()).error, /Dashboard period/);
+}));
