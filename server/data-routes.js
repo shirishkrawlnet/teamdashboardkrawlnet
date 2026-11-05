@@ -4,6 +4,8 @@
 const express = require("express");
 const { parseJiraCsv, CsvError, CSV_COLUMNS } = require("./sources/csv");
 const { saveData, summary, previewData, removeProjects, DataError } = require("./store");
+const { getSettings } = require("./settings");
+const { SyncBusy } = require("./jira/sync");
 
 const MAX_MB = 50;        // upload size after unused columns are removed
 const MAX_FILE_MB = 500;  // size of the file the admin picks, checked in the browser
@@ -11,9 +13,30 @@ const MAX_FILE_MB = 500;  // size of the file the admin picks, checked in the br
 // so a file with exactly that many tickets is almost certainly missing some
 const EXPORT_LIMITS = [1000, 10000];
 
-function dataRoutes(conn) {
+function dataRoutes(conn, syncer) {
   const api = express.Router();
   api.use(express.json({ limit: `${MAX_MB + 1}mb` }));
+
+  // ---- Jira sync (read-only): status of every saved token, and "Sync now"
+  api.get("/jira-sync", (req, res) => {
+    const connections = conn.prepare(`SELECT c.id, c.label, c.base_url AS site, c.projects, c.synced_at AS syncedAt,
+        c.sync_ok AS ok, c.sync_message AS message, u.name AS user, u.member_name AS member
+      FROM jira_connections c JOIN users u ON u.id = c.user_id ORDER BY u.name, c.label`).all()
+      .map(c => ({ ...c, ok: c.ok == null ? null : !!c.ok }));
+    res.json({ connections, running: syncer.isRunning(), syncMinutes: getSettings(conn).syncMinutes });
+  });
+
+  // { id?: one token, full?: fetch the whole period again instead of only what changed }
+  api.post("/jira-sync", async (req, res, next) => {
+    try {
+      const { id, full } = req.body || {};
+      const results = id ? await syncer.syncOne(Number(id), { full: !!full }) : await syncer.syncAll({ full: !!full });
+      res.json({ results });
+    } catch (err) {
+      if (err instanceof SyncBusy) return res.status(409).json({ error: err.message });
+      next(err);
+    }
+  });
 
   function parseUpload(req) {
     const { filename, text } = req.body || {};

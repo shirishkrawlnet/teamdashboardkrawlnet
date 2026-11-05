@@ -132,6 +132,18 @@ function open(file) {
 function migrate(db) {
   const cols = db.prepare("PRAGMA table_info(projects)").all().map(c => c.name);
   if (!cols.includes("loaded_at")) db.exec("ALTER TABLE projects ADD COLUMN loaded_at INTEGER");
+  // Jira sync (step 6d): which Jira site a project comes from
+  if (!cols.includes("site")) db.exec("ALTER TABLE projects ADD COLUMN site TEXT");
+  // Where each ticket came from (fake / csv / jira); a project can mix CSV and Jira tickets
+  const issueCols = db.prepare("PRAGMA table_info(issues)").all().map(c => c.name);
+  if (!issueCols.includes("source")) {
+    db.exec("ALTER TABLE issues ADD COLUMN source TEXT");
+    db.exec("UPDATE issues SET source = (SELECT source FROM projects p WHERE p.key = issues.project_key)");
+  }
+  const connCols = db.prepare("PRAGMA table_info(jira_connections)").all().map(c => c.name);
+  for (const [col, type] of [["synced_at", "INTEGER"], ["sync_ok", "INTEGER"], ["sync_message", "TEXT"], ["sync_from", "INTEGER"]]) {
+    if (!connCols.includes(col)) db.exec(`ALTER TABLE jira_connections ADD COLUMN ${col} ${type}`);
+  }
   const memberCols = db.prepare("PRAGMA table_info(members)").all().map(c => c.name);
   if (!memberCols.includes("hidden")) db.exec("ALTER TABLE members ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0");
   if (!memberCols.includes("edited")) db.exec("ALTER TABLE members ADD COLUMN edited INTEGER NOT NULL DEFAULT 0");

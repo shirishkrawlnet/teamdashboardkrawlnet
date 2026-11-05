@@ -8,6 +8,7 @@ const { makeFakeData } = require("../server/sources/fake");
 const { parseJiraCsv } = require("../server/sources/csv");
 const { groupFor, countRework } = require("../server/statuses");
 const { getDashboard } = require("../server/dashboard");
+const { workedOnKeys } = require("../server/timeline");
 
 const NOW = new Date(2026, 10, 2, 12, 0).getTime();
 const D = 24 * 3600e3;
@@ -65,12 +66,15 @@ test("CSV tickets have no history, members come from assignees", () => {
   assert.equal(dash.tickets.find(t => t.key === "DEMO-102").status, "qa");
 });
 
-test("a user sees only their own tickets and only themselves", () => {
+test("a user sees only tickets they worked on (also ones now with others) and only themselves", () => {
   const conn = db.open(":memory:");
   saveData(conn, makeFakeData({ now: NOW }));
   const dash = getDashboard(conn, { now: NOW, onlyMember: "Asha Patil" });
   assert.ok(dash.tickets.length > 0);
-  assert.ok(dash.tickets.every(t => t.assignee === "Asha Patil"));
+  const worked = new Set(workedOnKeys(conn, "Asha Patil"));
+  assert.ok(dash.tickets.every(t => worked.has(t.key)), "nothing she did not work on");
+  assert.ok(dash.tickets.some(t => t.assignee === "Asha Patil"));
+  assert.ok(dash.tickets.some(t => t.assignee !== "Asha Patil"), "reassigned tickets are included");
   assert.deepEqual(dash.members.map(m => m.name), ["Asha Patil"]);
   assert.deepEqual(dash.projects.map(p => p.key), [...new Set(dash.tickets.map(t => t.project))].sort());
   // Not linked to anyone: sees nothing (never everything)

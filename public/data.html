@@ -19,6 +19,11 @@ td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
 .src { font-size: 11px; border-radius: 999px; padding: 1px 8px; border: 1px solid var(--border); }
 .src.fake { color: var(--muted); }
 .src.csv { color: var(--accent); border-color: var(--accent); }
+.src.jira { color: var(--good); border-color: var(--good); }
+.ok { color: var(--good); }
+.bad { color: var(--bad); }
+.sync-top { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.sync-top .actions { display: flex; gap: 8px; }
 details { margin-top: 10px; font-size: 13px; }
 details ul { margin: 6px 0 0; padding-left: 18px; color: var(--text-2); }
 </style>
@@ -32,6 +37,19 @@ details ul { margin: 6px 0 0; padding-left: 18px; color: var(--text-2); }
   </div>
 </header>
 <main>
+  <section class="card">
+    <div class="sync-top">
+      <h2 style="margin:0">Jira sync <small id="sync-sub"></small></h2>
+      <div class="actions"><button class="btn" id="sync-all">Sync now</button>
+        <button class="btn plain" id="sync-full" title="Fetch the whole period again, not only what changed">Full sync</button></div>
+    </div>
+    <div class="msg" id="sync-msg" role="alert"></div>
+    <div class="scroll"><table id="sync"></table></div>
+    <p class="muted" style="font-size:12px;margin:10px 0 0">Uses the Jira tokens saved per user on the <a href="/users">Users</a> page.
+      For each token it fetches the tickets that person worked on (assigned now or before, logged time, or changed the status),
+      with full history, comments and time logs. <b>Read-only: nothing in Jira is changed.</b></p>
+  </section>
+
   <section class="card">
     <h2>Upload a Jira CSV export</h2>
     <div class="msg" id="up-msg" role="alert"></div>
@@ -63,7 +81,38 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const say = (id, text, ok) => { $(id).textContent = text; $(id).className = "msg " + (ok ? "good" : "bad"); };
 const when = ts => ts ? new Date(ts).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "–";
-const SOURCE = { fake: "fake data", csv: "CSV upload", jira: "Jira" };
+const SOURCE = { fake: "fake data", csv: "CSV upload", jira: "Jira sync" };
+
+// ---- Jira sync
+async function loadSync() {
+  const { connections, running, syncMinutes } = await api("GET", "/api/data/jira-sync");
+  $("sync-sub").textContent = syncMinutes ? `automatic every ${syncMinutes} min` : "automatic sync is off (Settings)";
+  $("sync-all").disabled = $("sync-full").disabled = running || !connections.length;
+  if (running) say("sync-msg", "A sync is running…", true);
+  $("sync").innerHTML = connections.length ? `<thead><tr><th>User</th><th>Token</th><th>Jira site</th><th>Last sync</th><th>Result</th><th></th></tr></thead><tbody>` +
+    connections.map(c => `<tr><td>${esc(c.user)}${c.member ? ` <span class="muted">(${esc(c.member)})</span>` : ""}</td>
+      <td>${esc(c.label)}</td><td>${esc(c.site.replace("https://", ""))}${c.projects ? ` <span class="muted">· ${esc(c.projects)}</span>` : ""}</td>
+      <td class="muted">${when(c.syncedAt)}</td>
+      <td>${c.ok == null ? `<span class="muted">not synced yet</span>` : `<span class="${c.ok ? "ok" : "bad"}">${esc(c.message)}</span>`}</td>
+      <td><button class="link" data-sync="${c.id}"${running ? " disabled" : ""}>Sync</button></td></tr>`).join("") + "</tbody>"
+    : `<tbody><tr><td class="muted">No Jira tokens yet. Add one under a user on the <a href="/users">Users</a> page.</td></tr></tbody>`;
+}
+
+async function runSync(body, button) {
+  const buttons = document.querySelectorAll("#sync-all, #sync-full, [data-sync]");
+  buttons.forEach(b => { b.disabled = true; });
+  say("sync-msg", "Fetching from Jira (read-only)… the first sync can take a minute.", true);
+  try {
+    const { results } = await api("POST", "/api/data/jira-sync", body);
+    const bad = results.filter(r => !r.ok);
+    say("sync-msg", bad.length ? `${bad.length} of ${results.length} failed: ${bad[0].message}` :
+      `Done: ${results.map(r => r.message).join("; ")}. The dashboard shows it now.`, !bad.length);
+  } catch (err) { say("sync-msg", err.message); }
+  await Promise.all([loadSync(), loadProjects()]);
+}
+$("sync-all").onclick = () => runSync({});
+$("sync-full").onclick = () => { if (confirm("Fetch the whole period again for every token? This makes more Jira calls than a normal sync.")) runSync({ full: true }); };
+$("sync").addEventListener("click", e => { const b = e.target.closest("[data-sync]"); if (b) runSync({ id: Number(b.dataset.sync) }); });
 let maxMb = 50, maxFileMb = 500, columns = [], upload = null;
 const mb = bytes => `${(bytes / 1048576).toFixed(1)} MB`;
 
@@ -185,6 +234,7 @@ $("list").addEventListener("click", async e => {
 $("logout").onclick = async () => { await fetch("/api/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }); location.href = "/login"; };
 api("GET", "/api/me").then(({ user }) => { $("me").textContent = `${user.name} (admin)`; });
 loadProjects().catch(err => say("list-msg", err.message));
+loadSync().catch(err => say("sync-msg", err.message));
 </script>
 </body>
 </html>

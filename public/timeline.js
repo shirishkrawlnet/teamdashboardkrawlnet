@@ -17,7 +17,7 @@ export function initTimeline({ root, isAdmin, byKey, esc, dot }) {
       <div class="tl-controls">
         ${isAdmin ? `<select id="tl-member" aria-label="Person"></select>` : ""}
         <select id="tl-days" aria-label="Period">
-          ${[14, 30, 90, 180, 365].map(d => `<option value="${d}"${d === state.days ? " selected" : ""}>Last ${d} days</option>`).join("")}
+          ${[7, 14, 30, 90, 180, 365].map(d => `<option value="${d}"${d === state.days ? " selected" : ""}>Last ${d} days</option>`).join("")}
         </select>
         <select id="tl-project" aria-label="Project"></select>
       </div>
@@ -68,7 +68,7 @@ export function initTimeline({ root, isAdmin, byKey, esc, dot }) {
     };
 
     // Date ticks: about 6 across the chart
-    const step = data.days <= 14 ? 2 : data.days <= 30 ? 5 : data.days <= 90 ? 14 : data.days <= 180 ? 30 : 60;
+    const step = data.days <= 7 ? 1 : data.days <= 14 ? 2 :data.days <= 30 ? 5 : data.days <= 90 ? 14 : data.days <= 180 ? 30 : 60;
     const ticks = [];
     for (let t = to; t > from; t -= step * D) ticks.unshift(t);
     const grid = ticks.map(t => `<i class="tl-grid" style="left:${x(t)}%"></i>`).join("");

@@ -1,12 +1,14 @@
 // Builds everything the dashboard page needs in one response.
 const { GROUPS, loadStatusMap, makeGrouper, countRework } = require("./statuses");
 const { getSettings } = require("./settings");
+const { workedOnKeys } = require("./timeline");
 
 const D = 24 * 3600e3;
 
 // Tickets shown: every open ticket, plus tickets closed in the last `days` days
 // (default: the Settings page value).
-// onlyMember (a Jira assignee name) limits everything to that person's own tickets;
+// onlyMember (a Jira assignee name) limits everything to the tickets that person worked on
+// (same rule as the Timeline: assigned now or before, logged time, or changed the status);
 // leave it undefined for the full team view (admins), which leaves out hidden people.
 function getDashboard(db, { now = Date.now(), days, onlyMember } = {}) {
   const settings = getSettings(db);
@@ -15,15 +17,15 @@ function getDashboard(db, { now = Date.now(), days, onlyMember } = {}) {
   const mine = onlyMember !== undefined;
   const group = makeGrouper(loadStatusMap(db));
   const hidden = new Set(mine ? [] : db.prepare("SELECT name FROM members WHERE hidden = 1").all().map(m => m.name));
+  const myKeys = new Set(mine && onlyMember ? workedOnKeys(db, onlyMember) : []);
 
   const rows = db.prepare(`
     SELECT i.key, i.project_key, i.summary, i.type, i.priority, i.status, i.status_category, i.assignee,
-           i.created, i.updated, i.status_since, i.estimate_hours, i.logged_hours, p.source
+           i.created, i.updated, i.status_since, i.estimate_hours, i.logged_hours, COALESCE(i.source, p.source) AS source
     FROM issues i JOIN projects p ON p.key = i.project_key
     WHERE (i.status_category <> 'done' OR i.status_since >= ? OR i.updated >= ?)
-      ${mine ? "AND i.assignee = ?" : ""}
-    ORDER BY i.key`).all(cutoff, cutoff, ...(mine ? [onlyMember] : []))
-    .filter(r => !hidden.has(r.assignee));
+    ORDER BY i.key`).all(cutoff, cutoff)
+    .filter(r => mine ? myKeys.has(r.key) : !hidden.has(r.assignee));
 
   const byKey = new Map(rows.map(r => [r.key, {
     key: r.key, project: r.project_key, summary: r.summary, type: r.type, priority: r.priority,

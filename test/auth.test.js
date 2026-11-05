@@ -5,6 +5,7 @@ const users = require("../server/users");
 const { saveData } = require("../server/store");
 const { makeFakeData } = require("../server/sources/fake");
 const { createApp } = require("../server/index");
+const { workedOnKeys } = require("../server/timeline");
 
 const PW = "correct horse battery";
 
@@ -63,7 +64,7 @@ async function withServer(fn) {
     assert.equal(res.status, 200, `login ${email}`);
     return res.headers.get("set-cookie").split(";")[0];
   };
-  try { await fn({ call, login }); } finally { server.close(); }
+  try { await fn({ call, login, conn }); } finally { server.close(); }
 }
 
 test("without login: pages redirect to /login and the API says 401", () => withServer(async ({ call }) => {
@@ -94,15 +95,19 @@ test("too many wrong passwords are blocked for a while", () => withServer(async 
   assert.equal(res.status, 429);
 }));
 
-test("admin sees everyone; a user sees only their own tickets", () => withServer(async ({ call, login }) => {
+test("admin sees everyone; a user sees only tickets they worked on", () => withServer(async ({ call, login, conn }) => {
   const admin = await (await call("/api/dashboard", { cookie: await login("boss@x.com") })).json();
   assert.ok(admin.members.length > 1);
   assert.ok(new Set(admin.tickets.map(t => t.assignee)).size > 1);
 
   const mine = await (await call("/api/dashboard", { cookie: await login("asha@x.com") })).json();
   assert.ok(mine.tickets.length > 0);
-  assert.ok(mine.tickets.every(t => t.assignee === "Asha Patil"));
+  const worked = new Set(workedOnKeys(conn, "Asha Patil"));
+  assert.ok(mine.tickets.every(t => worked.has(t.key)));
+  assert.ok(mine.tickets.length < admin.tickets.length, "not everyone's tickets");
   assert.deepEqual(mine.members.map(m => m.name), ["Asha Patil"]);
+  const week = await (await call("/api/dashboard?days=7", { cookie: await login("asha@x.com") })).json();
+  assert.equal(week.days, 7);
   assert.equal(mine.user.role, "user");
 
   const unlinked = await (await call("/api/dashboard", { cookie: await login("new@x.com") })).json();

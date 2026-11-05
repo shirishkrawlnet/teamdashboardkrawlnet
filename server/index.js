@@ -7,6 +7,7 @@ const { createAuth, sameSiteOnly } = require("./auth");
 const { dataRoutes } = require("./data-routes");
 const { adminRoutes } = require("./admin-routes");
 const { jiraConnectionRoutes } = require("./jira-connections");
+const { createSyncer } = require("./jira/sync");
 const { getTimeline, timelinePeople } = require("./timeline");
 
 const PUBLIC = path.join(__dirname, "..", "public");
@@ -23,6 +24,9 @@ function createApp(conn, { jiraLinkBase = null, sessionHours = 12, secureCookie 
   });
 
   const auth = createAuth(conn, { sessionHours, secureCookie });
+  // Read-only Jira sync with the tokens saved on the Users page; start() turns on the timer
+  const syncer = createSyncer(conn, { tokenKey, jiraFetch });
+  app.locals.syncer = syncer;
   app.use(auth.loadUser);
 
   app.get("/api/health", (req, res) => {
@@ -31,7 +35,7 @@ function createApp(conn, { jiraLinkBase = null, sessionHours = 12, secureCookie 
   });
 
   // Before auth.api: uploads need a bigger body limit than auth.api's 20 KB
-  app.use("/api/data", sameSiteOnly, auth.requireAdmin, dataRoutes(conn));
+  app.use("/api/data", sameSiteOnly, auth.requireAdmin, dataRoutes(conn, syncer));
   app.use("/api/admin", sameSiteOnly, auth.requireAdmin, adminRoutes(conn));
   app.use("/api/jira-connections", sameSiteOnly, auth.requireAdmin, jiraConnectionRoutes(conn, { tokenKey, jiraFetch }));
   app.use("/api", sameSiteOnly, auth.api);
@@ -79,7 +83,9 @@ function start() {
   const config = loadConfig();
   const conn = db.open(config.dbFile);
   const admins = conn.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND active = 1").get().n;
-  createApp(conn, config).listen(config.port, () => {
+  const app = createApp(conn, config);
+  app.locals.syncer.start();
+  app.listen(config.port, () => {
     console.log(`Team Status running on http://localhost:${config.port}`);
     if (!admins) console.log("No admin yet. Stop the server (Ctrl+C) and run: npm run create-admin");
   });

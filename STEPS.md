@@ -19,9 +19,26 @@ in Jira, and the tests in `test/jira-client.test.js` must always pass.
 | 6. Admin screens | Settings page: status columns, people (team/role/hide), dashboard numbers | You can fix status groups and members without code | Done |
 | 6b. Timeline tab | Dashboard gets 2 tabs: **Timeline** (each ticket a person worked on, now or before, as bars over time) and **Overview** (the old dashboard) | Pick a person, see their tickets including ones now with others | Done |
 | 6c. Jira tokens per user | Admin adds one or more Jira API tokens per user (encrypted), with a Test button | Test says "Works: logged in to Jira as ..." | Done |
-| 6d. Jira history sync | Use each user's tokens to fetch their tickets + history (read-only) | Timeline shows real reassignments | Next |
+| 6d. Jira history sync | Use each user's tokens to fetch their tickets + history (read-only) | Timeline shows real reassignments | Done |
 | 7. Harden + deploy | Security, backups, README | Runs on a server for the team | To do |
-| Later (optional) | Read-only Jira sync, only if approved | `npm run check-jira` | Not planned yet |
+
+## Step 6d checklist: Jira history sync
+
+1. `npm run dev`, log in as admin, open **Data**. The new **Jira sync** box lists every saved token.
+2. Click **Sync now**. The first sync goes back 90 days and can take a minute. The result says
+   e.g. "42 tickets updated (last 90 days)".
+3. Open the Dashboard → **Timeline**, pick the person (or log in as them): rows now show the real
+   status steps (colors), ▲ status changes, red reassignment lines and ○ time logs. No dashed lines.
+4. After that it syncs by itself every 30 minutes, fetching only what changed. Change this (or turn
+   it off with 0) on **Settings** → "Jira sync every". "Full sync" fetches the whole period again.
+
+Notes:
+- Read-only: the app only reads from Jira (GET + search). Nothing in Jira is changed.
+- Jira tickets are merged into projects you uploaded by CSV: same ticket = replaced by the Jira
+  version (with history); other CSV tickets stay.
+- If a login has no "Jira person" yet, the sync sets it to the token's Jira name.
+- A project key that was already synced from a **different** Jira site is skipped (shown in the
+  result), so two sites never mix.
 
 ## Step 6c checklist: Jira tokens per user
 

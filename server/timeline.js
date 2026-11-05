@@ -10,16 +10,21 @@ const { GROUPS, loadStatusMap, makeGrouper, countRework } = require("./statuses"
 
 const D = 24 * 3600e3;
 
+// Keys of every ticket `member` worked on (the rule above). Also used by the Overview tab.
+function workedOnKeys(db, member) {
+  return db.prepare(`
+    SELECT key FROM issues WHERE assignee = :m
+    UNION SELECT issue_key FROM worklogs WHERE author = :m
+    UNION SELECT issue_key FROM status_changes WHERE author = :m
+    UNION SELECT issue_key FROM assignments WHERE to_name = :m OR from_name = :m`).all({ m: member }).map(r => r.key);
+}
+
 function getTimeline(db, member, { now = Date.now(), days = 30 } = {}) {
   const from = now - days * D;
   const group = makeGrouper(loadStatusMap(db));
   if (!member) return { member: null, now, from, days, statuses: GROUPS, tickets: [] };
 
-  const keys = db.prepare(`
-    SELECT key FROM issues WHERE assignee = :m
-    UNION SELECT issue_key FROM worklogs WHERE author = :m
-    UNION SELECT issue_key FROM status_changes WHERE author = :m
-    UNION SELECT issue_key FROM assignments WHERE to_name = :m OR from_name = :m`).all({ m: member }).map(r => r.key);
+  const keys = workedOnKeys(db, member);
   if (!keys.length) return { member, now, from, days, statuses: GROUPS, tickets: [] };
 
   // Everything about those tickets, grouped by ticket key
@@ -29,7 +34,7 @@ function getTimeline(db, member, { now = Date.now(), days = 30 } = {}) {
     for (const r of db.prepare(sql.replace("(?)", `(${marks})`)).all(...keys)) map.get(r.issue_key).push(r);
     return map;
   };
-  const issues = db.prepare(`SELECT i.*, p.source FROM issues i JOIN projects p ON p.key = i.project_key
+  const issues = db.prepare(`SELECT i.*, COALESCE(i.source, p.source) AS src FROM issues i JOIN projects p ON p.key = i.project_key
     WHERE i.key IN (${marks})`).all(...keys);
   const changes = rowsOf("SELECT issue_key, at, from_status, to_status, author FROM status_changes WHERE issue_key IN (?) ORDER BY at");
   const assigns = rowsOf("SELECT issue_key, at, from_name, to_name FROM assignments WHERE issue_key IN (?) ORDER BY at");
@@ -79,7 +84,7 @@ function getTimeline(db, member, { now = Date.now(), days = 30 } = {}) {
       created: i.created, updated: i.updated, since: i.status_since,
       estimate: i.estimate_hours, logged: i.logged_hours,
       iterations: countRework(hist.map(h => ({ from: h.from_status, to: h.to_status })), group),
-      hasHistory: i.source !== "csv",
+      hasHistory: i.src !== "csv",
       comments: notes.get(i.key).map(c => ({ author: c.author, text: c.body, at: c.at })),
       // Timeline only
       end, done, statusBars, mine, guessed, myLogs, myMoves, handovers, lastActivity,
@@ -100,4 +105,4 @@ function timelinePeople(db) {
     ORDER BY hidden, name`).all().map(m => ({ name: m.name, team: m.team || "No team", role: m.role || "Member", hidden: !!m.hidden }));
 }
 
-module.exports = { getTimeline, timelinePeople };
+module.exports = { getTimeline, timelinePeople, workedOnKeys };

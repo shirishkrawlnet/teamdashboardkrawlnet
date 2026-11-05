@@ -15,8 +15,8 @@ const D = 24 * 3600e3;
 
 test("settings have defaults and only accept sensible whole numbers", () => {
   const conn = db.open(":memory:");
-  assert.deepEqual(getSettings(conn), { staleDays: 3, wipLimit: 4, days: 14 });
-  assert.deepEqual(saveSettings(conn, { staleDays: 5, unknown: 9 }), { staleDays: 5, wipLimit: 4, days: 14 });
+  assert.deepEqual(getSettings(conn), { staleDays: 3, wipLimit: 4, days: 14, syncMinutes: 30, syncDays: 90 });
+  assert.deepEqual(saveSettings(conn, { staleDays: 5, unknown: 9 }), { staleDays: 5, wipLimit: 4, days: 14, syncMinutes: 30, syncDays: 90 });
   assert.throws(() => saveSettings(conn, { days: 0 }), /from 1 to 365/);
   assert.throws(() => saveSettings(conn, { wipLimit: 2.5 }), /whole number/);
   assert.equal(getSettings(conn).staleDays, 5);
@@ -133,7 +133,7 @@ test("admin sets team, role and hidden for a person", () => withServer(async ({ 
 test("admin changes dashboard numbers; bad values are refused", () => withServer(async ({ call, login }) => {
   const boss = await login("boss@x.com");
   const res = await call("/api/admin/settings", { method: "PUT", cookie: boss, body: { staleDays: 7, wipLimit: 6, days: 30 } });
-  assert.deepEqual((await res.json()).settings, { staleDays: 7, wipLimit: 6, days: 30 });
+  assert.deepEqual((await res.json()).settings, { staleDays: 7, wipLimit: 6, days: 30, syncMinutes: 30, syncDays: 90 });
   const dash = await (await call("/api/dashboard", { cookie: boss })).json();
   assert.equal(dash.days, 30);
   assert.deepEqual(dash.settings, { staleDays: 7, wipLimit: 6 });

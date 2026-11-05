@@ -208,6 +208,7 @@ footer { max-width: 1240px; margin: 0 auto; padding: 4px 16px 28px; color: var(-
         <a href="/account">My account</a> · <button class="link" id="logout">Log out</button></div>
     </div>
     <div class="filters">
+      <select id="f-days" aria-label="Period"></select>
       <select id="f-project" aria-label="Project"></select>
       <select id="f-team" aria-label="Team"></select>
       <input id="f-search" type="search" placeholder="Search member…" aria-label="Search member">
@@ -274,9 +275,15 @@ $("logout").onclick = async () => {
   location.href = "/login";
 };
 
+// Overview period: ?days= in the address, else the last choice, else the Settings default
+const PERIODS = [7, 14, 30, 90, 180, 365];
+let askDays = Number(new URLSearchParams(location.search).get("days"));
+try { if (!PERIODS.includes(askDays)) askDays = Number(localStorage.getItem("ov-days")); } catch {}
+if (!PERIODS.includes(askDays)) askDays = 0;
+
 let DATA;
 try {
-  const res = await fetch("/api/dashboard");
+  const res = await fetch("/api/dashboard" + (askDays ? `?days=${askDays}` : ""));
   if (res.status === 401) { location.href = "/login"; await new Promise(() => {}); }
   if (!res.ok) throw new Error(`the server answered ${res.status}`);
   DATA = await res.json();
@@ -336,6 +343,10 @@ const ACTIVE = new Set(["progress", "review", "qa"]);
 const PROJECTS = DATA.projects;
 const MEMBERS = DATA.members;
 const TICKETS = DATA.tickets;
+// A user's Overview has every ticket they worked on, also ones assigned to someone else now.
+// Count them all as theirs; nowWith keeps who has the ticket today.
+if (!IS_ADMIN) for (const t of TICKETS) { t.nowWith = t.assignee; t.assignee = USER.member; }
+const holder = t => (t.nowWith !== undefined ? t.nowWith : t.assignee);
 const TEAMS = [...new Set(MEMBERS.map(m => m.team))].sort();
 // Rework needs status history, which fake data has and a CSV export does not
 const NO_HISTORY = TICKETS.filter(t => !t.hasHistory).length;
@@ -385,6 +396,12 @@ $("f-project").innerHTML = `<option value="all">All projects</option>` +
   PROJECTS.map(p => `<option value="${esc(p.key)}">${esc(p.key)} · ${esc(p.name)}</option>`).join("");
 $("f-team").innerHTML = `<option value="all">All teams</option>` + TEAMS.map(t => `<option>${esc(t)}</option>`).join("");
 $("f-project").onchange = e => { state.project = e.target.value; render(); };
+$("f-days").innerHTML = PERIODS.map(d => `<option value="${d}"${d === DATA.days ? " selected" : ""}>Last ${d} days</option>`).join("") +
+  (PERIODS.includes(DATA.days) ? "" : `<option value="${DATA.days}" selected>Last ${DATA.days} days</option>`);
+$("f-days").onchange = e => {
+  try { localStorage.setItem("ov-days", e.target.value); } catch {}
+  location.search = `?days=${e.target.value}`;
+};
 $("f-team").onchange = e => { state.team = e.target.value; render(); };
 $("f-search").oninput = e => { state.q = e.target.value.trim().toLowerCase(); render(); };
 $("snapshot").textContent = "Updated " +new Date(NOW).toLocaleString(undefined,
@@ -567,7 +584,7 @@ function ticketList(tix) {
     .filter(t => isOpen(t) || doneRecent(t));
   if (!list.length) return `<div class="empty">No tickets in this filter.</div>`;
   return `<table class="tix"><tbody>${list.map(t => `<tr data-ticket="${t.key}" title="Show details and comments">
-    <td>${jiraLink(t.key)}</td>
+    <td>${jiraLink(t.key)}${holder(t) !== t.assignee ? `<div class="muted" style="font-size:11px">now with ${esc(holder(t) || "nobody")}</div>` : ""}</td>
     <td class="sum">${esc(t.summary)} <span class="muted">· ${typePrio(t)}</span></td>
     <td><span class="pill">${dot(t.status)}${esc(t.statusName)}</span></td>
     <td class="muted">${t.status === "done" ? "closed " + ago(t.since) + " ago" : "in status " + ago(t.since)}${
@@ -586,7 +603,7 @@ function renderAttention(open) {
   $("attention").innerHTML = items.length ? items.map(({ t, blocked }) => `<li data-ticket="${t.key}">
     <div class="t">${jiraLink(t.key)} ${esc(t.summary)}</div>
     <span class="r">${blocked ? `<span class="flag bad">blocked ${ago(t.since)}</span>` : `<span class="flag warn">no update ${ago(t.updated)}</span>`}</span>
-    <div class="m">${esc(memberName(t.assignee))} · ${esc(t.statusName)}</div></li>`).join("")
+    <div class="m">${esc(memberName(holder(t)))} · ${esc(t.statusName)}</div></li>`).join("")
     : `<li class="empty">Nothing needs attention.</li>`;
 }
 
@@ -695,7 +712,7 @@ function openTicket(key) {
   const over = pctOver(t.logged, t.estimate);
   const facts = [
     ["Status", `${dot(t.status)}${esc(t.statusName)}`],
-    ["Assignee", esc(memberName(t.assignee))],
+    ["Assignee now", esc(memberName(holder(t)))],
     ["Project", t.project],
     ["Created", fmtDT(t.created)],
     [t.status === "done" ? "Closed" : "In status for", t.status === "done" ? fmtDT(t.since) : ago(t.since)],

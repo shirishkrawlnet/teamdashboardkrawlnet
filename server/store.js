@@ -30,17 +30,21 @@ function check(data) {
   }
 }
 
-function saveData(db, data, now = Date.now()) {
+// merge: keep the project's other tickets and only replace the tickets in `data`
+// (the Jira sync fetches one person's tickets at a time). site: the Jira site of these projects.
+function saveData(db, data, now = Date.now(), { merge = false, site = null } = {}) {
   check(data);
   const q = {
     delProject: db.prepare("DELETE FROM projects WHERE key = ?"),
-    addProject: db.prepare("INSERT INTO projects (key, name, source, loaded_at) VALUES (?, ?, ?, ?)"),
+    addProject: db.prepare(`INSERT INTO projects (key, name, source, loaded_at, site) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(key) DO UPDATE SET name = excluded.name, source = excluded.source, loaded_at = excluded.loaded_at,
+        site = COALESCE(excluded.site, site)`),
     // Fills in a person's role/team only where none is set yet, so an admin's edits are kept
     addMember: db.prepare(`INSERT INTO members (name, role, team) VALUES (?, ?, ?)
       ON CONFLICT(name) DO UPDATE SET role = COALESCE(role, excluded.role), team = COALESCE(team, excluded.team)`),
     addIssue: db.prepare(`INSERT INTO issues (key, project_key, summary, type, priority, status, status_category,
-      assignee, created, updated, status_since, estimate_hours, logged_hours)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+      assignee, created, updated, status_since, estimate_hours, logged_hours, source)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
     addChange: db.prepare("INSERT INTO status_changes (issue_key, at, from_status, to_status, author) VALUES (?, ?, ?, ?, ?)"),
     addAssignment: db.prepare("INSERT INTO assignments (issue_key, at, from_name, to_name) VALUES (?, ?, ?, ?)"),
     addComment: db.prepare("INSERT INTO comments (issue_key, at, author, body) VALUES (?, ?, ?, ?)"),
@@ -52,15 +56,15 @@ function saveData(db, data, now = Date.now()) {
     // An issue may have moved from a project not in this data; drop any old copy first
     const delIssue = db.prepare("DELETE FROM issues WHERE key = ?");
     for (const p of data.projects) {
-      q.delProject.run(p.key);
-      q.addProject.run(p.key, p.name || p.key, data.source, now);
+      if (!merge) q.delProject.run(p.key);
+      q.addProject.run(p.key, p.name || p.key, data.source, now, site);
     }
     for (const m of data.members || []) q.addMember.run(m.name, n(m.role), n(m.team));
     for (const i of data.issues) {
       if (i.assignee) q.addMember.run(i.assignee, null, null);
       delIssue.run(i.key);
       q.addIssue.run(i.key, i.project, i.summary, n(i.type), n(i.priority), i.status, i.statusCategory,
-        n(i.assignee), i.created, i.updated, i.statusSince, n(i.estimateHours), i.loggedHours || 0);
+        n(i.assignee), i.created, i.updated, i.statusSince, n(i.estimateHours), i.loggedHours || 0, data.source);
       for (const h of i.history || []) q.addChange.run(i.key, h.at, n(h.from), h.to, n(h.author));
       for (const a of i.assignments || []) {
         q.addAssignment.run(i.key, a.at, n(a.from), n(a.to));

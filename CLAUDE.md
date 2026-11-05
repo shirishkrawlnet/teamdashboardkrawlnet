@@ -28,10 +28,12 @@ pages consistent with it: sober, light/dark tokens, no frameworks.
   Users page ("Jira tokens" under each user), and a user can have **several** (different sites
   or projects). Table `jira_connections`, encrypted with AES-256-GCM using `TOKEN_KEY` in `.env`
   (`npm run make-key`), never sent back to the browser, Test button reads only `/myself`.
-  Users do not enter tokens themselves (not asked for). Fetching history with these tokens
-  (read-only sync) is the NEXT piece of work, not built yet.
-- **Roles:** admin sees everything; user sees only tickets assigned to their "Jira person"
-  (the assignee name linked on the Users page). The server filters; never trust the browser.
+  Users do not enter tokens themselves (not asked for). The read-only sync (step 6d) uses them.
+- **Roles:** admin sees everything; user sees only tickets their "Jira person" (linked on the
+  Users page) **worked on**: assigned now or before, logged time, or changed the status
+  (`workedOnKeys` in `server/timeline.js`, used by both tabs; user's choice 2026-11-05, so a
+  ticket that moved to someone else still shows, marked "now with ..."). The server filters;
+  never trust the browser.
 - **Different Jira sites are expected.** Projects from several sites may share a key
   (e.g. two sites with PROF). Today projects are keyed by key only, so a second PROF
   upload replaces the first. Plan: identify projects by site + key (step 6 or the Jira step).
@@ -60,9 +62,15 @@ pages consistent with it: sober, light/dark tokens, no frameworks.
   assigned at any time (table `assignments`); a comment alone does NOT count (user's rule).
   **Overview** (second): the old dashboard. Done (user OK 2026-11-05).
 - Step 6c: Jira tokens per user on the Users page. Done (user OK 2026-11-05).
-- Next: **step 6d**, read-only Jira sync with each user's tokens (tickets, status history,
-  assignment history, worklogs, comments; ~every 30 min + Refresh button; projects identified
-  by site + key). Then step 7 (harden + deploy).
+- Step 6d: read-only Jira sync (`server/jira/sync.js`, Data page "Jira sync" box,
+  `/api/data/jira-sync`). Per token: JQL `assignee = / WAS currentUser() OR worklogAuthor =
+  currentUser() OR status CHANGED BY currentUser()`, first `syncDays` (90) then incremental
+  `updated >= -Nm`; changelog/comments/worklogs fetched in full when the search truncates them.
+  Saved with `saveData(..., { merge: true, site })` (issues.source = 'jira', projects.site).
+  Same key from another site is skipped (full site+key identity not done). Timer every
+  `syncMinutes` (Settings, 0 = off). Done (user OK 2026-11-05); the user ran it against the
+  real Jira (zyte.atlassian.net) successfully.
+- Next: step 7 (harden + deploy).
 
 ## Known issues to raise or fix next (user has not decided yet)
 1. **Jira export cap:** FIXED (committed). The preview warns when a file has exactly
