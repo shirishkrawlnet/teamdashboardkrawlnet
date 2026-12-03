@@ -16,11 +16,10 @@ pages consistent with it: sober, light/dark tokens, no frameworks.
 - **Keep it simple, CRUD style.** Node + Express, plain HTML/JS pages in `public/`, no build step.
 - **Database: moving from SQLite to MongoDB (user's choice, 2026-12-03).** MongoDB runs on the
   **company server**; the existing SQLite data is **migrated**. Plan and collection design:
-  `docs/MONGODB-DESIGN.md`. Steps M1 (design, config, driver), M2 (data layer) and M3 (`server/repo/mongodb.js`; `npm run test:mongo` runs
+  `docs/MONGODB-DESIGN.md`. Steps M1 (design, config, driver), M2 (data layer), M4 (`npm run migrate-to-mongo`, tested on a temporary MongoDB, not yet run on the company server) and M3 (`server/repo/mongodb.js`; `npm run test:mongo` runs
   the same tests on a temporary MongoDB) are done:
   all database work is behind the async **repo** (`server/repo/`; callers never write SQL;
-  `DB_DRIVER=sqlite` is still the default). Next: M4 (migration
-  script), M5 (switch over). Until M5, SQLite stays the working database.
+  `DB_DRIVER=sqlite` is still the default). Next: run M4 on the company server, then M5 (switch over). Until M5, SQLite stays the working database.
 - **SQLite (current)** via built-in `node:sqlite` (file `data/team-status.db`, not in git).
   The Word plan (`Team-Status-App-Build-Plan.docx`) still describes MongoDB and a live
   Jira sync. That plan is **outdated** on those points: the user moved to SQLite and CSV first.

@@ -1,7 +1,7 @@
 # MongoDB migration: design (step M1)
 
-Status: **M1, M2 and M3 done** (design, config, data layer, MongoDB version). M4 (migrate the SQLite data)
-and M5 (switch over and clean up) are still to do.
+Status: **M1 to M4 done** (design, config, data layer, MongoDB version, migration script; M4 tested on a temporary
+MongoDB, not yet run on the company server). M5 (switch over and clean up) is still to do.
 
 Decisions (user, 2026-12-03): MongoDB runs on the **company server**; the existing **SQLite data is
 migrated**, not thrown away.
@@ -92,6 +92,9 @@ MONGODB_DB=team_status
 
 ## Remaining steps
 
-- **M4**: `scripts/migrate-sqlite-to-mongo.js` copies `data/team-status.db` into MongoDB (tokens stay encrypted
-  as they are, so `TOKEN_KEY` must not change) and compares counts per collection.
+- **M4 (done)**: `npm run migrate-to-mongo` copies `data/team-status.db` into MongoDB (`MONGODB_URI`, `MONGODB_DB` in `.env`)
+  and prints SQLite vs MongoDB counts per table. It only reads the SQLite file, refuses to write into a MongoDB database
+  that already has data unless run with `--replace`, keeps tokens encrypted as they are (`TOKEN_KEY` must not change)
+  and does not copy login sessions (everyone logs in again). `test/migrate.test.js` proves the app gives identical answers
+  on the copy.
 - **M5**: switch the default, remove the SQLite path once everything is checked, update README, STEPS.md, CLAUDE.md.

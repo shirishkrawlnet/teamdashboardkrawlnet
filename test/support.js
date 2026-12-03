@@ -40,6 +40,12 @@ async function rows(repo, table) {
   const docs = await repo.raw.collection(table).find({}, { projection: { _id: 0 } }).toArray();
   return table === "issues" ? docs.map(({ status_changes, assignments, comments, worklogs, ...row }) => row) : docs;
 }
+// A fresh, empty MongoDB database name on the temporary server (for the migration test)
+async function mongoTarget() {
+  await openTestRepo().then(r => r.close());   // makes sure the temporary server is running
+  return { uri: server.getUri(), db: `m${process.pid}_${++counter}` };
+}
+
 const count = async (repo, table) => (await rows(repo, table)).length;
 
-module.exports = { openTestRepo, rows, count, MONGO };
+module.exports = { openTestRepo, mongoTarget, rows, count, MONGO };

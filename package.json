@@ -17,7 +17,8 @@
     "show-data": "node scripts/show-data.js",
     "check-jira": "node scripts/check-jira.js",
     "test": "node --test \"test/**/*.test.js\"",
-    "test:mongo": "node scripts/test-mongo.js"
+    "test:mongo": "node scripts/test-mongo.js",
+    "migrate-to-mongo": "node scripts/migrate-to-mongo.js"
   },
   "dependencies": {
     "dotenv": "^16.4.7",

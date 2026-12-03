@@ -23,7 +23,7 @@ in Jira, and the tests in `test/jira-client.test.js` must always pass.
 | M1. MongoDB design | Collections, config (`DB_DRIVER`, `MONGODB_URI`), driver installed: `docs/MONGODB-DESIGN.md` | Read the design; `npm test` passes | Done |
 | M2. Data layer | All SQL moved behind one async repo (`server/repo/`); callers and tests use it; behavior unchanged | `npm test` passes, app works as before | Done |
 | M3. MongoDB repo | `server/repo/mongodb.js` with the same methods; the same tests run on both databases | `npm test` and `npm run test:mongo` both pass | Done |
-| M4. Migrate data | Script copies the SQLite data into MongoDB and compares counts | Counts match | To do |
+| M4. Migrate data | `npm run migrate-to-mongo` copies the SQLite data into MongoDB and compares counts (refuses to overwrite unless `--replace`) | Counts match | Done (tested on a temporary MongoDB; not yet run on the company server) |
 | M5. Switch over | MongoDB becomes the default; docs updated; SQLite code removed | App runs on MongoDB | To do |
 | 7. Harden + deploy | Security, backups, README | Runs on a server for the team | To do |
 
