@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const db = require("../server/db");
+const { openRepo } = require("../server/repo");
 const users = require("../server/users");
 const { encrypt, decrypt, newKey, parseKey } = require("../server/secret");
 const { createApp } = require("../server/index");
@@ -9,7 +9,7 @@ const PW = "correct horse battery";
 const TOKEN = "ATATT3xFfGF0-secret-token-abcd";
 const KEY = parseKey(newKey());
 
-test("tokens are encrypted; a wrong key or changed data cannot read them", () => {
+test("tokens are encrypted; a wrong key or changed data cannot read them", async () => {
   const box = encrypt(TOKEN, KEY);
   assert.ok(!box.includes(TOKEN));
   assert.notEqual(encrypt(TOKEN, KEY), box, "a new random IV every time");
@@ -23,9 +23,9 @@ test("tokens are encrypted; a wrong key or changed data cannot read them", () =>
 });
 
 async function withServer(fn, { tokenKey = KEY, jiraFetch } = {}) {
-  const conn = db.open(":memory:");
-  users.createUser(conn, { email: "boss@x.com", name: "Boss", role: "admin", password: PW });
-  const asha = users.createUser(conn, { email: "asha@x.com", name: "Asha", role: "user", member: "Asha Patil", password: PW });
+  const conn = await openRepo({ dbFile: ":memory:" });
+  await users.createUser(conn, { email: "boss@x.com", name: "Boss", role: "admin", password: PW });
+  const asha = await users.createUser(conn, { email: "asha@x.com", name: "Asha", role: "user", member: "Asha Patil", password: PW });
   const server = createApp(conn, { tokenKey, jiraFetch }).listen(0);
   const base = `http://127.0.0.1:${server.address().port}`;
   const call = (p, { method = "GET", body, cookie } = {}) => fetch(base + p, {
@@ -61,7 +61,7 @@ test("admin adds several tokens for one user; the token is never sent back or st
   const list = JSON.parse(listText);
   assert.equal(list.keyReady, true);
   assert.deepEqual(list.connections.map(c => c.label), ["Client Jira", "Krawlnet Jira"]);
-  for (const row of conn.prepare("SELECT token_enc FROM jira_connections").all()) {
+  for (const row of conn.raw.prepare("SELECT token_enc FROM jira_connections").all()) {
     assert.ok(!row.token_enc.includes(TOKEN), "token not stored as plain text");
     assert.equal(decrypt(row.token_enc, KEY), TOKEN);
   }

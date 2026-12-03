@@ -2,7 +2,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
-const db = require("../server/db");
+const { openRepo } = require("../server/repo");
 const users = require("../server/users");
 const { saveData } = require("../server/store");
 const { makeFakeData } = require("../server/sources/fake");
@@ -37,10 +37,10 @@ function handedOver() {
   };
 }
 
-test("a ticket stays on the timeline of everyone who had it, logged time on it or moved it", () => {
-  const conn = db.open(":memory:");
-  saveData(conn, handedOver());
-  const asha = getTimeline(conn, "Asha Patil", { now: NOW });
+test("a ticket stays on the timeline of everyone who had it, logged time on it or moved it", async () => {
+  const conn = await openRepo({ dbFile: ":memory:" });
+  await saveData(conn, handedOver());
+  const asha = await getTimeline(conn, "Asha Patil", { now: NOW });
   assert.deepEqual(asha.tickets.map(t => t.key), ["A-1"], "A-2 was only commented on");
   const t = asha.tickets[0];
   assert.equal(t.isMineNow, false);
@@ -51,25 +51,25 @@ test("a ticket stays on the timeline of everyone who had it, logged time on it o
   assert.equal(t.iterations, 1, "QA sent it back once");
   assert.deepEqual(t.statusBars.map(s => s.group), ["todo", "progress", "qa", "progress"]);
 
-  assert.deepEqual(getTimeline(conn, "Neha Rao", { now: NOW }).tickets.map(t => t.key), ["A-1"]);
-  assert.deepEqual(getTimeline(conn, "Ravi Kumar", { now: NOW }).tickets.map(t => t.key).sort(), ["A-1", "A-2"]);
-  assert.equal(getTimeline(conn, "Meera Joshi", { now: NOW }).tickets.length, 0, "a comment alone does not count");
+  assert.deepEqual((await getTimeline(conn, "Neha Rao", { now: NOW })).tickets.map(t => t.key), ["A-1"]);
+  assert.deepEqual((await getTimeline(conn, "Ravi Kumar", { now: NOW })).tickets.map(t => t.key).sort(), ["A-1", "A-2"]);
+  assert.equal((await getTimeline(conn, "Meera Joshi", { now: NOW })).tickets.length, 0, "a comment alone does not count");
 });
 
-test("the period leaves out tickets with nothing in it", () => {
-  const conn = db.open(":memory:");
+test("the period leaves out tickets with nothing in it", async () => {
+  const conn = await openRepo({ dbFile: ":memory:" });
   const old = NOW - 100 * D;
-  saveData(conn, { source: "csv", projects: [{ key: "B" }], issues: [
+  await saveData(conn, { source: "csv", projects: [{ key: "B" }], issues: [
     { key: "B-1", project: "B", summary: "Old", status: "Done", statusCategory: "done", assignee: "Asha Patil",
       created: old, updated: old + D, statusSince: old + D, worklogs: [{ at: old, author: "Asha Patil", hours: 1 }] }] });
-  assert.equal(getTimeline(conn, "Asha Patil", { now: NOW, days: 30 }).tickets.length, 0);
-  assert.equal(getTimeline(conn, "Asha Patil", { now: NOW, days: 180 }).tickets.length, 1);
+  assert.equal((await getTimeline(conn, "Asha Patil", { now: NOW, days: 30 })).tickets.length, 0);
+  assert.equal((await getTimeline(conn, "Asha Patil", { now: NOW, days: 180 })).tickets.length, 1);
 });
 
-test("CSV data: current assignee and time logs count; the assignment start is marked as a guess", () => {
-  const conn = db.open(":memory:");
-  saveData(conn, parseJiraCsv(fs.readFileSync(path.join(__dirname, "..", "samples", "jira-export-sample.csv"), "utf8")));
-  const asha = getTimeline(conn, "Asha Patil", { now: new Date(2026, 10, 2).getTime(), days: 90 }).tickets;
+test("CSV data: current assignee and time logs count; the assignment start is marked as a guess", async () => {
+  const conn = await openRepo({ dbFile: ":memory:" });
+  await saveData(conn, parseJiraCsv(fs.readFileSync(path.join(__dirname, "..", "samples", "jira-export-sample.csv"), "utf8")));
+  const asha = (await getTimeline(conn, "Asha Patil", { now: new Date(2026, 10, 2).getTime(), days: 90 })).tickets;
   // DEMO-101 is hers; DEMO-102 is Priya's now but Asha logged time on it
   assert.deepEqual(asha.map(t => t.key).sort(), ["DEMO-101", "DEMO-102"]);
   assert.equal(asha.find(t => t.key === "DEMO-101").guessed, true);
@@ -77,20 +77,20 @@ test("CSV data: current assignee and time logs count; the assignment start is ma
   assert.equal(asha.find(t => t.key === "DEMO-102").myHours, 7);
 });
 
-test("fake data has hand-overs, so some tickets are on more than one person's timeline", () => {
-  const conn = db.open(":memory:");
-  saveData(conn, makeFakeData({ now: NOW }));
-  const asha = getTimeline(conn, "Asha Patil", { now: NOW, days: 30 }).tickets;
+test("fake data has hand-overs, so some tickets are on more than one person's timeline", async () => {
+  const conn = await openRepo({ dbFile: ":memory:" });
+  await saveData(conn, makeFakeData({ now: NOW }));
+  const asha = (await getTimeline(conn, "Asha Patil", { now: NOW, days: 30 })).tickets;
   assert.ok(asha.some(t => t.isMineNow) && asha.some(t => !t.isMineNow));
   assert.ok(asha.every(t => t.mine.length || t.myHours || t.myMoves.length));
 });
 
 async function withServer(fn) {
-  const conn = db.open(":memory:");
-  saveData(conn, handedOver());
-  users.createUser(conn, { email: "boss@x.com", name: "Boss", role: "admin", password: PW });
-  users.createUser(conn, { email: "asha@x.com", name: "Asha", role: "user", member: "Asha Patil", password: PW });
-  users.createUser(conn, { email: "meera@x.com", name: "Meera", role: "user", member: "Meera Joshi", password: PW });
+  const conn = await openRepo({ dbFile: ":memory:" });
+  await saveData(conn, handedOver());
+  await users.createUser(conn, { email: "boss@x.com", name: "Boss", role: "admin", password: PW });
+  await users.createUser(conn, { email: "asha@x.com", name: "Asha", role: "user", member: "Asha Patil", password: PW });
+  await users.createUser(conn, { email: "meera@x.com", name: "Meera", role: "user", member: "Meera Joshi", password: PW });
   const server = createApp(conn).listen(0);
   const base = `http://127.0.0.1:${server.address().port}`;
   const call = (p, cookie) => fetch(base + p, { headers: cookie ? { Cookie: cookie } : {} });

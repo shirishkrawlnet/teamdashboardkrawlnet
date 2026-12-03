@@ -67,23 +67,22 @@ function toIssue(raw, { histories, comments, worklogs }) {
   };
 }
 
-async function syncConnection(db, c, { tokenKey, jiraFetch, full = false, now = Date.now() }) {
+async function syncConnection(repo, c, { tokenKey, jiraFetch, full = false, now = Date.now() }) {
   const jira = createJiraClient({ baseUrl: c.base_url, email: c.email, apiToken: decrypt(c.token_enc, tokenKey),
     ...(jiraFetch ? { fetchImpl: jiraFetch } : {}) });
   const me = await jira.get("/rest/api/3/myself");
 
-  const { syncDays } = getSettings(db);
+  const { syncDays } = await getSettings(repo);
   // Since the last good sync (+10 minutes overlap, so nothing slips between two runs)
   const period = !full && c.synced_at ? `updated >= -${Math.ceil((now - c.synced_at) / 60e3) + 10}m` : `updated >= -${syncDays}d`;
   const projects = c.projects ? ` AND project in (${c.projects})` : "";
   const found = await jira.searchAll({ jql: `${WHO} AND ${period}${projects} ORDER BY updated DESC`, fields: FIELDS, expand: "changelog" });
 
   // A project key already loaded from another Jira site is skipped, so two sites never mix
-  const otherSite = db.prepare("SELECT site FROM projects WHERE key = ? AND site IS NOT NULL AND site <> ?");
   const skipped = new Set(), issues = [], projectsSeen = new Map();
   for (const raw of found) {
     const p = raw.fields.project;
-    if (otherSite.get(p.key, c.base_url)) { skipped.add(p.key); continue; }
+    if (await repo.projectOnOtherSite(p.key, c.base_url)) { skipped.add(p.key); continue; }
     // The search returns only the first part of long histories, comments and work logs
     const cl = raw.changelog || {}, fc = raw.fields.comment || {}, fw = raw.fields.worklog || {};
     const histories = (cl.total ?? 0) > (cl.histories || []).length
@@ -96,9 +95,9 @@ async function syncConnection(db, c, { tokenKey, jiraFetch, full = false, now = 
     projectsSeen.set(p.key, { key: p.key, name: p.name || p.key });
   }
 
-  if (issues.length) saveData(db, { source: "jira", projects: [...projectsSeen.values()], issues }, now, { merge: true, site: c.base_url });
+  if (issues.length) await saveData(repo, { source: "jira", projects: [...projectsSeen.values()], issues }, now, { merge: true, site: c.base_url });
   // A login without a Jira person gets the token's Jira name, so they see their tickets right away
-  db.prepare("UPDATE users SET member_name = ? WHERE id = ? AND member_name IS NULL").run(me.displayName || null, c.user_id);
+  await repo.linkMemberIfMissing(c.user_id, me.displayName || null);
 
   return `${issues.length} ticket${issues.length === 1 ? "" : "s"} updated` + (full || !c.synced_at ? ` (last ${syncDays} days)` : "") +
     (skipped.size ? `; skipped ${[...skipped].join(", ")} (same key already loaded from another Jira site)` : "");
@@ -115,17 +114,17 @@ function createSyncer(conn, { tokenKey = null, jiraFetch, log = console.log } = 
     const results = [];
     try {
       for (const id of ids) {
-        const c = conn.prepare("SELECT * FROM jira_connections WHERE id = ?").get(id);
+        const c = await conn.connectionById(id);
         if (!c) continue;
         const started = Date.now();
         lastTry.set(id, started);
         try {
           const message = await syncConnection(conn, c, { tokenKey, jiraFetch, full, now: started });
-          conn.prepare("UPDATE jira_connections SET synced_at = ?, sync_ok = 1, sync_message = ? WHERE id = ?").run(started, message, id);
+          await conn.markSynced(id, started, message);
           results.push({ id, ok: true, message });
         } catch (err) {
           const message = `Failed: ${err.message}`;
-          conn.prepare("UPDATE jira_connections SET sync_ok = 0, sync_message = ? WHERE id = ?").run(message, id);
+          await conn.markSyncFailed(id, message);
           results.push({ id, ok: false, message });
         }
         log(`${new Date().toISOString()} Jira sync "${c.label}" (user #${c.user_id}): ${results.at(-1).message}`);
@@ -136,22 +135,24 @@ function createSyncer(conn, { tokenKey = null, jiraFetch, log = console.log } = 
     return results;
   }
 
-  const allIds = () => conn.prepare("SELECT id FROM jira_connections ORDER BY id").all().map(r => r.id);
+  const allIds = () => conn.connectionIds();
   let timer = null;
 
   return {
     isRunning: () => running,
-    syncAll: opts => run(allIds(), opts),
+    syncAll: async opts => run(await allIds(), opts),
     syncOne: (id, opts) => run([id], opts),
     // Checks every minute which tokens are due, per the Settings page
     start() {
       if (timer || !tokenKey) return;
-      timer = setInterval(() => {
-        const { syncMinutes } = getSettings(conn);
-        if (!syncMinutes || running) return;
-        const due = conn.prepare("SELECT id, synced_at FROM jira_connections").all()
-          .filter(c => Date.now() - Math.max(c.synced_at || 0, lastTry.get(c.id) || 0) >= syncMinutes * 60e3).map(c => c.id);
-        if (due.length) run(due).catch(err => log(`Jira sync error: ${err.message}`));
+      timer = setInterval(async () => {
+        try {
+          const { syncMinutes } = await getSettings(conn);
+          if (!syncMinutes || running) return;
+          const due = (await conn.connectionSyncTimes())
+            .filter(c => Date.now() - Math.max(c.synced_at || 0, lastTry.get(c.id) || 0) >= syncMinutes * 60e3).map(c => c.id);
+          if (due.length) await run(due);
+        } catch (err) { log(`Jira sync error: ${err.message}`); }
       }, 60e3);
       timer.unref();
     },

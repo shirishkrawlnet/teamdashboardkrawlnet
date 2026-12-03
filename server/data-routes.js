@@ -6,6 +6,7 @@ const { parseJiraCsv, CsvError, CSV_COLUMNS } = require("./sources/csv");
 const { saveData, summary, previewData, removeProjects, DataError } = require("./store");
 const { getSettings } = require("./settings");
 const { SyncBusy } = require("./jira/sync");
+const { ah } = require("./async");
 
 const MAX_MB = 50;        // upload size after unused columns are removed
 const MAX_FILE_MB = 500;  // size of the file the admin picks, checked in the browser
@@ -18,13 +19,10 @@ function dataRoutes(conn, syncer) {
   api.use(express.json({ limit: `${MAX_MB + 1}mb` }));
 
   // ---- Jira sync (read-only): status of every saved token, and "Sync now"
-  api.get("/jira-sync", (req, res) => {
-    const connections = conn.prepare(`SELECT c.id, c.label, c.base_url AS site, c.projects, c.synced_at AS syncedAt,
-        c.sync_ok AS ok, c.sync_message AS message, u.name AS user, u.member_name AS member
-      FROM jira_connections c JOIN users u ON u.id = c.user_id ORDER BY u.name, c.label`).all()
-      .map(c => ({ ...c, ok: c.ok == null ? null : !!c.ok }));
-    res.json({ connections, running: syncer.isRunning(), syncMinutes: getSettings(conn).syncMinutes });
-  });
+  api.get("/jira-sync", ah(async (req, res) => {
+    const connections = (await conn.connectionsWithUser()).map(c => ({ ...c, ok: c.ok == null ? null : !!c.ok }));
+    res.json({ connections, running: syncer.isRunning(), syncMinutes: (await getSettings(conn)).syncMinutes });
+  }));
 
   // { id?: one token, full?: fetch the whole period again instead of only what changed }
   api.post("/jira-sync", async (req, res, next) => {
@@ -45,35 +43,35 @@ function dataRoutes(conn, syncer) {
     return parseJiraCsv(text);
   }
 
-  api.get("/projects", (req, res) =>
-    res.json({ projects: summary(conn), maxMb: MAX_MB, maxFileMb: MAX_FILE_MB, columns: CSV_COLUMNS }));
+  api.get("/projects", ah(async (req, res) =>
+    res.json({ projects: await summary(conn), maxMb: MAX_MB, maxFileMb: MAX_FILE_MB, columns: CSV_COLUMNS })));
 
   // Shows what the file contains and what it would replace; saves nothing
-  api.post("/import/preview", (req, res) => {
+  api.post("/import/preview", ah(async (req, res) => {
     const data = parseUpload(req);
     res.json({
-      projects: previewData(conn, data),
+      projects: await previewData(conn, data),
       tickets: data.issues.length,
       exportLimit: EXPORT_LIMITS.includes(data.issues.length) ? data.issues.length : null,
       warnings: data.warnings.slice(0, 50),
       moreWarnings: Math.max(0, data.warnings.length - 50),
     });
-  });
+  }));
 
-  api.post("/import", (req, res) => {
+  api.post("/import", ah(async (req, res) => {
     const data = parseUpload(req);
-    saveData(conn, data);
+    await saveData(conn, data);
     console.log(`${new Date().toISOString()} ${req.user.email} imported ${data.issues.length} tickets ` +
       `(${data.projects.map(p => p.key).join(", ")}) from ${req.body.filename || "upload"}`);
     res.json({ imported: data.issues.length, projects: data.projects.map(p => p.key) });
-  });
+  }));
 
-  api.delete("/projects/:key", (req, res) => {
-    const removed = removeProjects(conn, [req.params.key]);
+  api.delete("/projects/:key", ah(async (req, res) => {
+    const removed = await removeProjects(conn, [req.params.key]);
     if (!removed) return res.status(404).json({ error: `Project ${req.params.key} is not loaded` });
     console.log(`${new Date().toISOString()} ${req.user.email} removed project ${req.params.key}`);
     res.json({ removed: req.params.key });
-  });
+  }));
 
   api.use((err, req, res, next) => {
     if (err instanceof CsvError || err instanceof DataError) return res.status(400).json({ error: err.message });

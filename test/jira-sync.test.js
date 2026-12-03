@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const db = require("../server/db");
+const { openRepo } = require("../server/repo");
 const users = require("../server/users");
 const { encrypt, newKey, parseKey } = require("../server/secret");
 const { saveData } = require("../server/store");
@@ -54,15 +54,15 @@ function fakeJira() {
   return { calls, fetchImpl };
 }
 
-function setup({ projects = null } = {}) {
-  const conn = db.open(":memory:");
-  const u = users.createUser(conn, { email: "sakshi@x.com", name: "Sakshi", role: "user", password: "correct horse battery" });
-  conn.prepare(`INSERT INTO jira_connections (user_id, label, base_url, email, token_enc, token_hint, projects, created)
+async function setup({ projects = null } = {}) {
+  const conn = await openRepo({ dbFile: ":memory:" });
+  const u = await users.createUser(conn, { email: "sakshi@x.com", name: "Sakshi", role: "user", password: "correct horse battery" });
+  conn.raw.prepare(`INSERT INTO jira_connections (user_id, label, base_url, email, token_enc, token_hint, projects, created)
     VALUES (?, 'zyte jira', ?, 'me@zyte.com', ?, 'abcd', ?, ?)`).run(u.id, SITE, encrypt("ATATT-token-abcd", KEY), projects, NOW);
   return { conn, user: u };
 }
 
-test("ADF comments become plain text", () => {
+test("ADF comments become plain text", async () => {
   assert.equal(adfText({ type: "doc", content: [
     { type: "paragraph", content: [{ type: "text", text: "Hi " }, { type: "mention", attrs: { text: "@Neha" } }] },
     { type: "paragraph", content: [{ type: "text", text: "line 2" }, { type: "hardBreak" }, { type: "text", text: "line 3" }] }] }).trim(),
@@ -70,7 +70,7 @@ test("ADF comments become plain text", () => {
 });
 
 test("sync saves tickets with real status and assignment history, and only reads from Jira", async () => {
-  const { conn, user } = setup({ projects: "PROF" });
+  const { conn, user } = await setup({ projects: "PROF" });
   const jira = fakeJira();
   const [r] = await createSyncer(conn, { tokenKey: KEY, jiraFetch: jira.fetchImpl, log: () => {} }).syncAll();
   assert.equal(r.ok, true, r.message);
@@ -86,28 +86,28 @@ test("sync saves tickets with real status and assignment history, and only reads
   assert.equal(search.expand, "changelog");
   assert.ok(jira.calls.some(c => c.path === "/rest/api/3/issue/PROF-1/worklog"), "fetched the missing work log");
 
-  const issue = conn.prepare("SELECT * FROM issues WHERE key = 'PROF-1'").get();
+  const issue = conn.raw.prepare("SELECT * FROM issues WHERE key = 'PROF-1'").get();
   assert.deepEqual([issue.source, issue.assignee, issue.logged_hours, issue.estimate_hours], ["jira", "Neha Rao", 5, 8]);
-  assert.equal(conn.prepare("SELECT site FROM projects WHERE key = 'PROF'").get().site, SITE);
-  assert.deepEqual(conn.prepare("SELECT from_name, to_name FROM assignments ORDER BY at").all().map(a => [a.from_name, a.to_name]),
+  assert.equal(conn.raw.prepare("SELECT site FROM projects WHERE key = 'PROF'").get().site, SITE);
+  assert.deepEqual(conn.raw.prepare("SELECT from_name, to_name FROM assignments ORDER BY at").all().map(a => [a.from_name, a.to_name]),
     [[null, "Shirish Mandhare"], ["Shirish Mandhare", "Neha Rao"]]);
-  assert.equal(conn.prepare("SELECT COUNT(*) AS n FROM status_changes").get().n, 3);
-  assert.equal(conn.prepare("SELECT body FROM comments").get().body, "Looks good");
-  assert.equal(conn.prepare("SELECT COUNT(*) AS n FROM worklogs").get().n, 2);
+  assert.equal(conn.raw.prepare("SELECT COUNT(*) AS n FROM status_changes").get().n, 3);
+  assert.equal(conn.raw.prepare("SELECT body FROM comments").get().body, "Looks good");
+  assert.equal(conn.raw.prepare("SELECT COUNT(*) AS n FROM worklogs").get().n, 2);
 
   // The login had no Jira person: it gets the token's Jira name
-  assert.equal(users.getUser(conn, user.id).member, "Shirish Mandhare");
+  assert.equal((await users.getUser(conn, user.id)).member, "Shirish Mandhare");
 
   // Timeline: the ticket is Neha's now, but still on Shirish's timeline with real history
-  const t = getTimeline(conn, "Shirish Mandhare", { days: 30 }).tickets[0];
+  const t = (await getTimeline(conn, "Shirish Mandhare", { days: 30 })).tickets[0];
   assert.deepEqual([t.key, t.isMineNow, t.guessed, t.hasHistory, t.myHours, t.myMoves.length], ["PROF-1", false, false, true, 3, 2]);
   assert.equal(t.mine.length, 1);
   // Overview: Neha's ticket, with history so rework is known
-  assert.equal(getDashboard(conn, { onlyMember: "Neha Rao" }).tickets[0].hasHistory, true);
+  assert.equal((await getDashboard(conn, { onlyMember: "Neha Rao" })).tickets[0].hasHistory, true);
 });
 
 test("the next sync only asks for what changed since the last one", async () => {
-  const { conn } = setup();
+  const { conn } = await setup();
   const jira = fakeJira();
   const syncer = createSyncer(conn, { tokenKey: KEY, jiraFetch: jira.fetchImpl, log: () => {} });
   await syncer.syncAll();
@@ -118,30 +118,30 @@ test("the next sync only asks for what changed since the last one", async () => 
   assert.ok(!/project in/.test(searches[0]), "no project filter when none was set");
   await syncer.syncAll({ full: true });
   assert.match(jira.calls.filter(c => c.path === "/rest/api/3/search/jql").at(-1).body.jql, /updated >= -90d/);
-  assert.equal(conn.prepare("SELECT COUNT(*) AS n FROM issues").get().n, 1, "re-syncing does not duplicate");
+  assert.equal(conn.raw.prepare("SELECT COUNT(*) AS n FROM issues").get().n, 1, "re-syncing does not duplicate");
 });
 
 test("Jira tickets are merged into a project: other tickets (e.g. from a CSV) stay", async () => {
-  const { conn } = setup();
+  const { conn } = await setup();
   const t = NOW - 20 * D;
-  saveData(conn, { source: "csv", projects: [{ key: "PROF" }], issues: [
+  await saveData(conn, { source: "csv", projects: [{ key: "PROF" }], issues: [
     { key: "PROF-9", project: "PROF", summary: "From CSV", status: "To Do", statusCategory: "new", created: t, updated: t, statusSince: t }] });
   await createSyncer(conn, { tokenKey: KEY, jiraFetch: fakeJira().fetchImpl, log: () => {} }).syncAll();
-  assert.deepEqual(conn.prepare("SELECT key, source FROM issues ORDER BY key").all().map(r => [r.key, r.source]),
+  assert.deepEqual(conn.raw.prepare("SELECT key, source FROM issues ORDER BY key").all().map(r => [r.key, r.source]),
     [["PROF-1", "jira"], ["PROF-9", "csv"]]);
 });
 
 test("a project key already loaded from another Jira site is skipped, not mixed", async () => {
-  const { conn } = setup();
-  conn.prepare("INSERT INTO projects (key, name, source, site) VALUES ('PROF', 'Other Prof', 'jira', 'https://other.atlassian.net')").run();
+  const { conn } = await setup();
+  conn.raw.prepare("INSERT INTO projects (key, name, source, site) VALUES ('PROF', 'Other Prof', 'jira', 'https://other.atlassian.net')").run();
   const [r] = await createSyncer(conn, { tokenKey: KEY, jiraFetch: fakeJira().fetchImpl, log: () => {} }).syncAll();
   assert.match(r.message, /0 tickets updated.*skipped PROF \(same key already loaded from another Jira site\)/);
-  assert.equal(conn.prepare("SELECT COUNT(*) AS n FROM issues").get().n, 0);
+  assert.equal(conn.raw.prepare("SELECT COUNT(*) AS n FROM issues").get().n, 0);
 });
 
 test("a failing token is reported and does not stop the others", async () => {
-  const { conn, user } = setup();
-  conn.prepare(`INSERT INTO jira_connections (user_id, label, base_url, email, token_enc, token_hint, created)
+  const { conn, user } = await setup();
+  conn.raw.prepare(`INSERT INTO jira_connections (user_id, label, base_url, email, token_enc, token_hint, created)
     VALUES (?, 'broken', 'https://broken.atlassian.net', 'x@y.com', ?, 'zzzz', ?)`).run(user.id, encrypt("ATATT-bad-zzzz", KEY), NOW);
   const { fetchImpl } = fakeJira();
   const jiraFetch = (url, opts) => String(url).includes("broken")
@@ -149,12 +149,12 @@ test("a failing token is reported and does not stop the others", async () => {
   const results = await createSyncer(conn, { tokenKey: KEY, jiraFetch, log: () => {} }).syncAll();
   assert.deepEqual(results.map(r => r.ok), [true, false]);
   assert.match(results[1].message, /rejected the login/);
-  assert.equal(conn.prepare("SELECT sync_ok FROM jira_connections WHERE label = 'broken'").get().sync_ok, 0);
+  assert.equal(conn.raw.prepare("SELECT sync_ok FROM jira_connections WHERE label = 'broken'").get().sync_ok, 0);
 });
 
 test("only admins can see or start a sync", async () => {
-  const { conn } = setup();
-  users.createUser(conn, { email: "boss@x.com", name: "Boss", role: "admin", password: "correct horse battery" });
+  const { conn } = await setup();
+  await users.createUser(conn, { email: "boss@x.com", name: "Boss", role: "admin", password: "correct horse battery" });
   const server = createApp(conn, { tokenKey: KEY, jiraFetch: fakeJira().fetchImpl }).listen(0);
   server.on("listening", () => {});
   const base = `http://127.0.0.1:${server.address().port}`;

@@ -1,0 +1,96 @@
+# MongoDB migration: design (step M1)
+
+Status: **M1 and M2 done** (design, config, data layer). M3 (MongoDB version of the data layer),
+M4 (migrate the SQLite data), M5 (switch over and clean up) are still to do.
+
+Decisions (user, 2026-12-03): MongoDB runs on the **company server**; the existing **SQLite data is
+migrated**, not thrown away.
+
+## How the code is organised now
+
+All database work sits behind one object, the **repo** (`server/repo/`). Nothing else in the app
+writes SQL or talks to a driver.
+
+- `server/repo/index.js`: `openRepo(config)` picks the database from `DB_DRIVER` (`sqlite` | `mongodb`).
+- `server/repo/sqlite.js`: the SQLite version (all the old SQL moved here, unchanged).
+- `server/repo/mongodb.js`: **M3**, the MongoDB version. It must offer exactly the same methods.
+- Every repo method is `async`, so callers do not care which database is behind it.
+- Routes use `ah(...)` from `server/async.js`, because Express 4 does not catch errors in async handlers.
+- Tests open `openRepo({ dbFile: ":memory:" })`. They still read stored rows through `repo.raw` (the SQLite
+  connection). In M3 these checks must be replaced by repo methods so the same tests run on both databases.
+
+## The repo contract (what the MongoDB version must implement)
+
+Row shapes stay as the SQLite column names (snake_case); `server/repo/sqlite.js` has a one-line comment
+for each method.
+
+| Area | Methods |
+|---|---|
+| Lifecycle | `ping`, `close` |
+| Settings | `settingRows`, `setSettings` |
+| Status overrides | `statusMapRows`, `setStatusOverride`, `clearStatusOverride`, `statusCounts`, `historyStatusNames` |
+| People | `memberRows`, `memberExists`, `updateMember`, `adminMembers`, `registeredPeople` |
+| Users + sessions | `userById`, `userByEmail`, `userRows`, `countActiveAdmins`, `insertUser`, `updateUser`, `setLastLogin`, `linkMemberIfMissing`, `insertSession`, `deleteExpiredSessions`, `sessionUserRow`, `deleteSession`, `deleteUserSessions` |
+| Jira tokens | `connectionRows`, `connectionById`, `connectionIds`, `connectionSyncTimes`, `connectionsWithUser`, `insertConnection`, `deleteConnection`, `setConnectionTest`, `markSynced`, `markSyncFailed` |
+| Projects + tickets | `projectRows`, `projectSummary`, `projectExisting`, `projectOnOtherSite`, `saveData`, `removeProjects` |
+| Reading | `dashboardIssues`, `allStatusChanges`, `allComments`, `workedOnKeys`, `ticketDetails` |
+
+## MongoDB collections
+
+Times stay as numbers (milliseconds since 1970), as today. Numeric ids (`users.id`, `jira_connections.id`)
+stay numbers, because the browser and `user_id` links use them; M3 keeps a small `counters` collection to
+hand out the next id.
+
+| Collection | One document is | Key / unique index |
+|---|---|---|
+| `projects` | a project: `key, name, source, loaded_at, site` | unique `key` |
+| `issues` | a ticket **with its history embedded**: the ticket fields, plus arrays `status_changes[]`, `assignments[]`, `comments[]`, `worklogs[]` | unique `key`; indexes `project_key`, `assignee`, `status_changes.author`, `worklogs.author`, `assignments.to_name`, `assignments.from_name` |
+| `members` | a person: `name, role, team, hidden, edited` | unique `name` |
+| `status_map` | an admin's column choice: `name` (stored lower-case), `group_id` | unique `name` |
+| `settings` | one setting: `_id = key, value` | `_id` |
+| `users` | a login: `id, email, name, role, member_name, password_hash, active, created, last_login` | unique `id`, unique `email` |
+| `jira_connections` | a token: `id, user_id, label, base_url, email, token_enc, token_hint, projects, created, tested_at, test_ok, test_message, synced_at, sync_ok, sync_message, sync_from` | unique `id`; index `user_id` |
+| `sessions` | `token_hash, user_id, created, expires` | unique `token_hash`; TTL index on `expires` |
+| `counters` | `_id = "users" | "jira_connections", seq` | `_id` |
+
+Why embed the history in the issue: the app always reads a ticket together with its history, a ticket
+is always replaced as a whole on import or sync, and this removes the "delete children, insert children"
+work and the join queries. The five SQLite tables `issues`, `status_changes`, `assignments`, `comments`,
+`worklogs` become one collection.
+
+How the SQL rules map over:
+
+- `ON DELETE CASCADE` (project -> tickets, user -> tokens and sessions): done in the repo methods, in
+  code, since MongoDB has no foreign keys. Same for pruning people who no longer have a ticket.
+- Transactions: `saveData` replaces whole ticket documents (one write each), so it works on a standalone
+  server. If the company server is a replica set, `saveData` may also use a transaction for the project +
+  member + ticket writes.
+- `workedOnKeys`: one query with `$or` over the indexed fields above.
+- Dashboard counts (`projectSummary`, `adminMembers`): aggregation pipelines over `issues`.
+- `COLLATE NOCASE` on status names: store the name lower-cased in `status_map`.
+
+## Configuration
+
+`.env` (see `.env.example`):
+
+```
+DB_DRIVER=mongodb                      # default is sqlite
+MONGODB_URI=mongodb://user:pass@host:27017
+MONGODB_DB=team_status
+```
+
+`DB_DRIVER=mongodb` is refused with a clear message until M3 is built. The `mongodb` npm package is installed.
+
+## Open points for the company server (please confirm before M3/M4)
+
+1. MongoDB version, and standalone or replica set (affects transactions).
+2. A database user for the app with read and write on `team_status` only (no admin rights).
+3. Is TLS required (`?tls=true` in the URI)? Which network or VPN can reach it from where the app runs?
+4. Backups: who runs them (step 7 hardening needs this).
+
+## Remaining steps
+
+- **M3**: write `server/repo/mongodb.js` and make the same tests pass on both databases.
+- **M4**: `scripts/migrate-sqlite-to-mongo.js` copies `data/team-status.db` into MongoDB (tokens stay encrypted
+  as they are, so `TOKEN_KEY` must not change) and compares counts per collection.
+- **M5**: switch the default, remove the SQLite path once everything is checked, update README, STEPS.md, CLAUDE.md.

@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const db = require("../server/db");
+const { openRepo } = require("../server/repo");
 const users = require("../server/users");
 const { saveData } = require("../server/store");
 const { makeFakeData } = require("../server/sources/fake");
@@ -9,10 +9,10 @@ const { workedOnKeys } = require("../server/timeline");
 
 const PW = "correct horse battery";
 
-test("passwords are hashed, never stored as text", () => {
-  const conn = db.open(":memory:");
-  users.createUser(conn, { email: "A@x.com", name: "A", role: "admin", password: PW });
-  const row = conn.prepare("SELECT * FROM users").get();
+test("passwords are hashed, never stored as text", async () => {
+  const conn = await openRepo({ dbFile: ":memory:" });
+  await users.createUser(conn, { email: "A@x.com", name: "A", role: "admin", password: PW });
+  const row = conn.raw.prepare("SELECT * FROM users").get();
   assert.equal(row.email, "a@x.com");
   assert.ok(row.password_hash.startsWith("scrypt$"));
   assert.ok(!row.password_hash.includes(PW));
@@ -20,38 +20,38 @@ test("passwords are hashed, never stored as text", () => {
   assert.ok(!users.verifyPassword("wrong password!", row.password_hash));
 });
 
-test("user rules: valid fields, short passwords, duplicates, always one admin", () => {
-  const conn = db.open(":memory:");
-  assert.throws(() => users.createUser(conn, { email: "bad", name: "A", role: "admin", password: PW }), /valid email/);
-  assert.throws(() => users.createUser(conn, { email: "a@x.com", name: "A", role: "boss", password: PW }), /Role/);
-  assert.throws(() => users.createUser(conn, { email: "a@x.com", name: "A", role: "admin", password: "short" }), /at least 10/);
-  const admin = users.createUser(conn, { email: "a@x.com", name: "A", role: "admin", password: PW });
-  assert.throws(() => users.createUser(conn, { email: "A@X.com", name: "B", role: "user", password: PW }), /already exists/);
-  assert.throws(() => users.updateUser(conn, admin.id, { active: false }), /at least one active admin/);
-  assert.throws(() => users.updateUser(conn, admin.id, { role: "user" }), /at least one active admin/);
+test("user rules: valid fields, short passwords, duplicates, always one admin", async () => {
+  const conn = await openRepo({ dbFile: ":memory:" });
+  await assert.rejects(() => users.createUser(conn, { email: "bad", name: "A", role: "admin", password: PW }), /valid email/);
+  await assert.rejects(() => users.createUser(conn, { email: "a@x.com", name: "A", role: "boss", password: PW }), /Role/);
+  await assert.rejects(() => users.createUser(conn, { email: "a@x.com", name: "A", role: "admin", password: "short" }), /at least 10/);
+  const admin = await users.createUser(conn, { email: "a@x.com", name: "A", role: "admin", password: PW });
+  await assert.rejects(() => users.createUser(conn, { email: "A@X.com", name: "B", role: "user", password: PW }), /already exists/);
+  await assert.rejects(() => users.updateUser(conn, admin.id, { active: false }), /at least one active admin/);
+  await assert.rejects(() => users.updateUser(conn, admin.id, { role: "user" }), /at least one active admin/);
 });
 
-test("disabled users and expired sessions cannot get in", () => {
-  const conn = db.open(":memory:");
-  users.createUser(conn, { email: "a@x.com", name: "A", role: "admin", password: PW });
-  const u = users.createUser(conn, { email: "u@x.com", name: "U", role: "user", password: PW });
-  const token = users.createSession(conn, u.id, 1, 1000);
-  assert.equal(users.sessionUser(conn, token, 2000).id, u.id);
-  assert.equal(users.sessionUser(conn, token, 1000 + 3600e3 + 1), null, "expired");
-  assert.equal(conn.prepare("SELECT token_hash FROM sessions").get().token_hash.includes(token), false, "token not stored");
-  const t2 = users.createSession(conn, u.id, 1);
-  users.updateUser(conn, u.id, { active: false });
-  assert.equal(users.sessionUser(conn, t2), null);
-  assert.equal(users.checkLogin(conn, "u@x.com", PW), null);
+test("disabled users and expired sessions cannot get in", async () => {
+  const conn = await openRepo({ dbFile: ":memory:" });
+  await users.createUser(conn, { email: "a@x.com", name: "A", role: "admin", password: PW });
+  const u = await users.createUser(conn, { email: "u@x.com", name: "U", role: "user", password: PW });
+  const token = await users.createSession(conn, u.id, 1, 1000);
+  assert.equal((await users.sessionUser(conn, token, 2000)).id, u.id);
+  assert.equal(await users.sessionUser(conn, token, 1000 + 3600e3 + 1), null, "expired");
+  assert.equal(conn.raw.prepare("SELECT token_hash FROM sessions").get().token_hash.includes(token), false, "token not stored");
+  const t2 = await users.createSession(conn, u.id, 1);
+  await users.updateUser(conn, u.id, { active: false });
+  assert.equal(await users.sessionUser(conn, t2), null);
+  assert.equal(await users.checkLogin(conn, "u@x.com", PW), null);
 });
 
 // ---- through the real web server
 async function withServer(fn) {
-  const conn = db.open(":memory:");
-  saveData(conn, makeFakeData());
-  users.createUser(conn, { email: "boss@x.com", name: "Boss", role: "admin", password: PW });
-  users.createUser(conn, { email: "asha@x.com", name: "Asha", role: "user", member: "Asha Patil", password: PW });
-  users.createUser(conn, { email: "new@x.com", name: "New", role: "user", password: PW });
+  const conn = await openRepo({ dbFile: ":memory:" });
+  await saveData(conn, makeFakeData());
+  await users.createUser(conn, { email: "boss@x.com", name: "Boss", role: "admin", password: PW });
+  await users.createUser(conn, { email: "asha@x.com", name: "Asha", role: "user", member: "Asha Patil", password: PW });
+  await users.createUser(conn, { email: "new@x.com", name: "New", role: "user", password: PW });
   const server = createApp(conn).listen(0);
   const base = `http://127.0.0.1:${server.address().port}`;
   const call = (path, { method = "GET", body, cookie, headers = {} } = {}) => fetch(base + path, {
@@ -95,14 +95,23 @@ test("too many wrong passwords are blocked for a while", () => withServer(async 
   assert.equal(res.status, 429);
 }));
 
-test("admin sees everyone; a user sees only tickets they worked on", () => withServer(async ({ call, login, conn }) => {
-  const admin = await (await call("/api/dashboard", { cookie: await login("boss@x.com") })).json();
-  assert.ok(admin.members.length > 1);
-  assert.ok(new Set(admin.tickets.map(t => t.assignee)).size > 1);
+test("admin team view = registered users only; a user sees only tickets they worked on", () => withServer(async ({ call, login, conn }) => {
+  const boss = await login("boss@x.com");
+  let admin = await (await call("/api/dashboard", { cookie: boss })).json();
+  // Only Asha has a login with a Jira person: she is the whole team, and others' tickets are left out
+  assert.equal(admin.registered, 1);
+  assert.deepEqual(admin.members.map(m => m.name), ["Asha Patil"]);
+  assert.ok(admin.tickets.every(t => t.assignee === "Asha Patil" || t.assignee === null));
+  // Registering Neha adds her (and her tickets) to the team view
+  await users.updateUser(conn, (await users.findByEmail(conn, "new@x.com")).id, { member: "Neha Rao" });
+  admin = await (await call("/api/dashboard", { cookie: boss })).json();
+  assert.deepEqual(admin.members.map(m => m.name), ["Asha Patil", "Neha Rao"]);
+  assert.ok(admin.tickets.some(t => t.assignee === "Neha Rao"));
+  await users.updateUser(conn, (await users.findByEmail(conn, "new@x.com")).id, { member: null });
 
   const mine = await (await call("/api/dashboard", { cookie: await login("asha@x.com") })).json();
   assert.ok(mine.tickets.length > 0);
-  const worked = new Set(workedOnKeys(conn, "Asha Patil"));
+  const worked = new Set(await workedOnKeys(conn, "Asha Patil"));
   assert.ok(mine.tickets.every(t => worked.has(t.key)));
   assert.ok(mine.tickets.length < admin.tickets.length, "not everyone's tickets");
   assert.deepEqual(mine.members.map(m => m.name), ["Asha Patil"]);
@@ -164,4 +173,20 @@ test("changes from another website or without JSON are blocked", () => withServe
   const form = await fetch(evil.url, { method: "POST", headers: { Cookie: boss, "Content-Type": "application/x-www-form-urlencoded" },
     body: "email=e@x.com&name=E&role=admin&password=xxxxxxxxxxxx" });
   assert.equal(form.status, 415);
+}));
+
+test("admin View as: exactly what that user sees; a user cannot use it to see someone else", () => withServer(async ({ call, login }) => {
+  const asha = await login("asha@x.com");
+  const own = await (await call("/api/dashboard?days=30", { cookie: asha })).json();
+  const boss = await login("boss@x.com");
+  const viewed = await (await call("/api/dashboard?days=30&as=Asha%20Patil", { cookie: boss })).json();
+  assert.equal(viewed.viewAs, "Asha Patil");
+  assert.deepEqual(viewed.tickets.map(t => t.key), own.tickets.map(t => t.key));
+  assert.deepEqual(viewed.members.map(m => m.name), ["Asha Patil"]);
+  assert.deepEqual(viewed.people.map(p => p.name), ["Asha Patil"], "only registered users with a Jira person");
+
+  const sneaky = await (await call("/api/dashboard?days=30&as=Neha%20Rao", { cookie: asha })).json();
+  assert.equal(sneaky.viewAs, null);
+  assert.deepEqual(sneaky.tickets.map(t => t.key), own.tickets.map(t => t.key), "as= is ignored for users");
+  assert.deepEqual(sneaky.people, []);
 }));

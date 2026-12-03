@@ -2,22 +2,22 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
-const db = require("../server/db");
+const { openRepo } = require("../server/repo");
 const { saveData } = require("../server/store");
 const { parseCsv, parseJiraDate, parseJiraCsv, CsvError } = require("../server/sources/csv");
 
 const SAMPLE = fs.readFileSync(path.join(__dirname, "..", "samples", "jira-export-sample.csv"), "utf8");
 
-test("CSV parser handles quotes, commas, line breaks, CRLF and BOM", () => {
+test("CSV parser handles quotes, commas, line breaks, CRLF and BOM", async () => {
   const rows = parseCsv('﻿a,b,c\r\n1,"x, y","say ""hi""\nthere"\r\n\r\n');
   assert.deepEqual(rows, [["a", "b", "c"], ["1", "x, y", 'say "hi"\nthere']]);
 });
 
-test("broken CSV gives a clear error", () => {
+test("broken CSV gives a clear error", async () => {
   assert.throws(() => parseCsv('a,"b\n1,2'), CsvError);
 });
 
-test("Jira date formats are read as local time", () => {
+test("Jira date formats are read as local time", async () => {
   const expect = new Date(2026, 9, 28, 15, 45).getTime();
   assert.equal(parseJiraDate("28/Oct/26 3:45 PM"), expect);
   assert.equal(parseJiraDate("28/Oct/2026 15:45"), expect);
@@ -27,7 +27,7 @@ test("Jira date formats are read as local time", () => {
   assert.ok(Number.isNaN(parseJiraDate("yesterday")));
 });
 
-test("sample Jira export is read correctly", () => {
+test("sample Jira export is read correctly", async () => {
   const data = parseJiraCsv(SAMPLE);
   assert.deepEqual(data.projects, [{ key: "DEMO", name: "Demo Project" }]);
   assert.equal(data.issues.length, 4);
@@ -53,20 +53,20 @@ test("sample Jira export is read correctly", () => {
   assert.equal(d.estimateHours, null);
 });
 
-test("sample export saves into the database", () => {
-  const conn = db.open(":memory:");
-  saveData(conn, parseJiraCsv(SAMPLE));
-  assert.equal(conn.prepare("SELECT COUNT(*) AS n FROM issues").get().n, 4);
-  assert.equal(conn.prepare("SELECT COUNT(*) AS n FROM comments").get().n, 5);
-  assert.equal(conn.prepare("SELECT COUNT(*) AS n FROM worklogs").get().n, 4);
+test("sample export saves into the database", async () => {
+  const conn = await openRepo({ dbFile: ":memory:" });
+  await saveData(conn, parseJiraCsv(SAMPLE));
+  assert.equal(conn.raw.prepare("SELECT COUNT(*) AS n FROM issues").get().n, 4);
+  assert.equal(conn.raw.prepare("SELECT COUNT(*) AS n FROM comments").get().n, 5);
+  assert.equal(conn.raw.prepare("SELECT COUNT(*) AS n FROM worklogs").get().n, 4);
 });
 
-test("status category is guessed when the export has no category column", () => {
+test("status category is guessed when the export has no category column", async () => {
   const csv = "Issue key,Summary,Status,Created\nX-1,a,Closed,1/Nov/26 9:00 AM\nX-2,b,Backlog,1/Nov/26 9:00 AM\nX-3,c,In QA,1/Nov/26 9:00 AM\n";
   assert.deepEqual(parseJiraCsv(csv).issues.map(i => i.statusCategory), ["done", "new", "indeterminate"]);
 });
 
-test("a file that is not a Jira export is rejected with a helpful message", () => {
+test("a file that is not a Jira export is rejected with a helpful message", async () => {
   assert.throws(() => parseJiraCsv("name,age\nbob,3\n"), /Missing column\(s\): Issue key, Summary, Status/);
   assert.throws(() => parseJiraCsv("Issue key,Summary,Status,Created\nX-1,a,Done,someday\n"), /Row 2: cannot read the date/);
 });

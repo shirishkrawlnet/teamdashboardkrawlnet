@@ -11,35 +11,25 @@ const { GROUPS, loadStatusMap, makeGrouper, countRework } = require("./statuses"
 const D = 24 * 3600e3;
 
 // Keys of every ticket `member` worked on (the rule above). Also used by the Overview tab.
-function workedOnKeys(db, member) {
-  return db.prepare(`
-    SELECT key FROM issues WHERE assignee = :m
-    UNION SELECT issue_key FROM worklogs WHERE author = :m
-    UNION SELECT issue_key FROM status_changes WHERE author = :m
-    UNION SELECT issue_key FROM assignments WHERE to_name = :m OR from_name = :m`).all({ m: member }).map(r => r.key);
-}
+const workedOnKeys = (repo, member) => repo.workedOnKeys(member);
 
-function getTimeline(db, member, { now = Date.now(), days = 30 } = {}) {
+async function getTimeline(repo, member, { now = Date.now(), days = 30 } = {}) {
   const from = now - days * D;
-  const group = makeGrouper(loadStatusMap(db));
+  const group = makeGrouper(await loadStatusMap(repo));
   if (!member) return { member: null, now, from, days, statuses: GROUPS, tickets: [] };
 
-  const keys = workedOnKeys(db, member);
+  const keys = await repo.workedOnKeys(member);
   if (!keys.length) return { member, now, from, days, statuses: GROUPS, tickets: [] };
 
   // Everything about those tickets, grouped by ticket key
-  const marks = keys.map(() => "?").join(",");
-  const rowsOf = (sql) => {
+  const detail = await repo.ticketDetails(keys);
+  const rowsOf = rows => {
     const map = new Map(keys.map(k => [k, []]));
-    for (const r of db.prepare(sql.replace("(?)", `(${marks})`)).all(...keys)) map.get(r.issue_key).push(r);
+    for (const r of rows) map.get(r.issue_key).push(r);
     return map;
   };
-  const issues = db.prepare(`SELECT i.*, COALESCE(i.source, p.source) AS src FROM issues i JOIN projects p ON p.key = i.project_key
-    WHERE i.key IN (${marks})`).all(...keys);
-  const changes = rowsOf("SELECT issue_key, at, from_status, to_status, author FROM status_changes WHERE issue_key IN (?) ORDER BY at");
-  const assigns = rowsOf("SELECT issue_key, at, from_name, to_name FROM assignments WHERE issue_key IN (?) ORDER BY at");
-  const logs = rowsOf("SELECT issue_key, at, author, hours FROM worklogs WHERE issue_key IN (?) ORDER BY at");
-  const notes = rowsOf("SELECT issue_key, at, author, body FROM comments WHERE issue_key IN (?) ORDER BY at");
+  const issues = detail.issues;
+  const changes = rowsOf(detail.changes), assigns = rowsOf(detail.assigns), logs = rowsOf(detail.logs), notes = rowsOf(detail.notes);
 
   const tickets = issues.map(i => {
     const done = i.status_category === "done";
@@ -100,9 +90,11 @@ function getTimeline(db, member, { now = Date.now(), days = 30 } = {}) {
 }
 
 // Admin's person picker: everyone with tickets now or before, hidden people last
-function timelinePeople(db) {
-  return db.prepare(`SELECT name, role, team, hidden FROM members
-    ORDER BY hidden, name`).all().map(m => ({ name: m.name, team: m.team || "No team", role: m.role || "Member", hidden: !!m.hidden }));
+// Admin's person pickers ("View as", Timeline): only people registered on this dashboard,
+// i.e. an active login with a Jira person linked on the Users page
+async function timelinePeople(repo) {
+  return (await repo.registeredPeople())
+    .map(m => ({ name: m.name, team: m.team || "No team", role: m.role || "Member", hidden: !!m.hidden }));
 }
 
 module.exports = { getTimeline, timelinePeople, workedOnKeys };

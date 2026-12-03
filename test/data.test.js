@@ -4,7 +4,7 @@ const fs = require("fs");
 const path = require("path");
 const os = require("os");
 const { DatabaseSync } = require("node:sqlite");
-const db = require("../server/db");
+const { openRepo } = require("../server/repo");
 const users = require("../server/users");
 const { saveData, removeProjects } = require("../server/store");
 const { makeFakeData } = require("../server/sources/fake");
@@ -13,32 +13,32 @@ const { createApp } = require("../server/index");
 const PW = "correct horse battery";
 const SAMPLE = fs.readFileSync(path.join(__dirname, "..", "samples", "jira-export-sample.csv"), "utf8");
 
-test("an older database gets the new loaded_at column", () => {
+test("an older database gets the new loaded_at column", async () => {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ts-")), "old.db");
   const old = new DatabaseSync(file);
   old.exec("CREATE TABLE projects (key TEXT PRIMARY KEY, name TEXT NOT NULL, source TEXT NOT NULL); INSERT INTO projects VALUES ('A', 'A', 'csv');");
   old.close();
-  const conn = db.open(file);
-  assert.deepEqual({ ...conn.prepare("SELECT key, loaded_at FROM projects").get() }, { key: "A", loaded_at: null });
-  conn.close();
+  const conn = await openRepo({ dbFile: file });
+  assert.deepEqual({ ...conn.raw.prepare("SELECT key, loaded_at FROM projects").get() }, { key: "A", loaded_at: null });
+  await conn.close();
 });
 
-test("removing projects drops their tickets and people with nothing left, but keeps linked people", () => {
-  const conn = db.open(":memory:");
-  saveData(conn, makeFakeData());
-  users.createUser(conn, { email: "a@x.com", name: "Asha", role: "user", member: "Asha Patil", password: PW });
-  const keys = conn.prepare("SELECT key FROM projects").all().map(p => p.key);
-  assert.equal(removeProjects(conn, keys), keys.length);
-  assert.equal(conn.prepare("SELECT COUNT(*) AS n FROM issues").get().n, 0);
-  assert.equal(conn.prepare("SELECT COUNT(*) AS n FROM comments").get().n, 0);
-  assert.deepEqual(conn.prepare("SELECT name FROM members").all().map(m => m.name), ["Asha Patil"]);
+test("removing projects drops their tickets and people with nothing left, but keeps linked people", async () => {
+  const conn = await openRepo({ dbFile: ":memory:" });
+  await saveData(conn, makeFakeData());
+  await users.createUser(conn, { email: "a@x.com", name: "Asha", role: "user", member: "Asha Patil", password: PW });
+  const keys = conn.raw.prepare("SELECT key FROM projects").all().map(p => p.key);
+  assert.equal(await removeProjects(conn, keys), keys.length);
+  assert.equal(conn.raw.prepare("SELECT COUNT(*) AS n FROM issues").get().n, 0);
+  assert.equal(conn.raw.prepare("SELECT COUNT(*) AS n FROM comments").get().n, 0);
+  assert.deepEqual(conn.raw.prepare("SELECT name FROM members").all().map(m => m.name), ["Asha Patil"]);
 });
 
 async function withServer(fn) {
-  const conn = db.open(":memory:");
-  saveData(conn, makeFakeData());
-  users.createUser(conn, { email: "boss@x.com", name: "Boss", role: "admin", password: PW });
-  users.createUser(conn, { email: "asha@x.com", name: "Asha", role: "user", member: "Asha Patil", password: PW });
+  const conn = await openRepo({ dbFile: ":memory:" });
+  await saveData(conn, makeFakeData());
+  await users.createUser(conn, { email: "boss@x.com", name: "Boss", role: "admin", password: PW });
+  await users.createUser(conn, { email: "asha@x.com", name: "Asha", role: "user", member: "Asha Patil", password: PW });
   const server = createApp(conn).listen(0);
   const base = `http://127.0.0.1:${server.address().port}`;
   const call = (p, { method = "GET", body, cookie } = {}) => fetch(base + p, {
@@ -70,7 +70,7 @@ test("preview shows what is in the file and saves nothing", () => withServer(asy
   const p = await res.json();
   assert.equal(p.tickets, 4);
   assert.deepEqual(p.projects.map(x => [x.key, x.tickets, x.open, x.replaces]), [["DEMO", 4, 3, null]]);
-  assert.equal(conn.prepare("SELECT COUNT(*) AS n FROM projects WHERE key = 'DEMO'").get().n, 0);
+  assert.equal(conn.raw.prepare("SELECT COUNT(*) AS n FROM projects WHERE key = 'DEMO'").get().n, 0);
 }));
 
 test("import saves the file; importing a project again replaces it", () => withServer(async ({ call, login, conn }) => {
@@ -83,7 +83,7 @@ test("import saves the file; importing a project again replaces it", () => withS
   const p = await (await call("/api/data/import/preview", { method: "POST", cookie: boss, body: { filename: "x.csv", text: smaller } })).json();
   assert.deepEqual(p.projects[0].replaces, { source: "csv", tickets: 4 });
   await call("/api/data/import", { method: "POST", cookie: boss, body: { filename: "x.csv", text: smaller } });
-  assert.equal(conn.prepare("SELECT COUNT(*) AS n FROM issues WHERE project_key = 'DEMO'").get().n, 1);
+  assert.equal(conn.raw.prepare("SELECT COUNT(*) AS n FROM issues WHERE project_key = 'DEMO'").get().n, 1);
 
   const list = await (await call("/api/data/projects", { cookie: boss })).json();
   const demo = list.projects.find(x => x.key === "DEMO");
@@ -93,7 +93,7 @@ test("import saves the file; importing a project again replaces it", () => withS
 
 test("bad uploads get clear errors and change nothing", () => withServer(async ({ call, login, conn }) => {
   const boss = await login("boss@x.com");
-  const before = conn.prepare("SELECT COUNT(*) AS n FROM issues").get().n;
+  const before = conn.raw.prepare("SELECT COUNT(*) AS n FROM issues").get().n;
   const cases = [
     [{ filename: "notes.txt", text: SAMPLE }, /\.csv file/],
     [{ filename: "a.csv", text: "   " }, /empty/],
@@ -105,13 +105,13 @@ test("bad uploads get clear errors and change nothing", () => withServer(async (
     assert.equal(res.status, 400, JSON.stringify(body).slice(0, 40));
     assert.match((await res.json()).error, msg);
   }
-  assert.equal(conn.prepare("SELECT COUNT(*) AS n FROM issues").get().n, before);
+  assert.equal(conn.raw.prepare("SELECT COUNT(*) AS n FROM issues").get().n, before);
 }));
 
 test("admin can remove a project; unknown project is a 404", () => withServer(async ({ call, login, conn }) => {
   const boss = await login("boss@x.com");
   assert.equal((await call("/api/data/projects/PROF", { method: "DELETE", cookie: boss, body: {} })).status, 200);
-  assert.equal(conn.prepare("SELECT COUNT(*) AS n FROM issues WHERE project_key = 'PROF'").get().n, 0);
+  assert.equal(conn.raw.prepare("SELECT COUNT(*) AS n FROM issues WHERE project_key = 'PROF'").get().n, 0);
   assert.equal((await call("/api/data/projects/NOPE", { method: "DELETE", cookie: boss, body: {} })).status, 404);
 }));
 

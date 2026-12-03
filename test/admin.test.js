@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const db = require("../server/db");
+const { openRepo } = require("../server/repo");
 const users = require("../server/users");
 const { saveData, removeProjects } = require("../server/store");
 const { makeFakeData } = require("../server/sources/fake");
@@ -13,28 +13,28 @@ const PW = "correct horse battery";
 const NOW = new Date(2026, 10, 2, 12, 0).getTime();
 const D = 24 * 3600e3;
 
-test("settings have defaults and only accept sensible whole numbers", () => {
-  const conn = db.open(":memory:");
-  assert.deepEqual(getSettings(conn), { staleDays: 3, wipLimit: 4, days: 14, syncMinutes: 30, syncDays: 90 });
-  assert.deepEqual(saveSettings(conn, { staleDays: 5, unknown: 9 }), { staleDays: 5, wipLimit: 4, days: 14, syncMinutes: 30, syncDays: 90 });
-  assert.throws(() => saveSettings(conn, { days: 0 }), /from 1 to 365/);
-  assert.throws(() => saveSettings(conn, { wipLimit: 2.5 }), /whole number/);
-  assert.equal(getSettings(conn).staleDays, 5);
+test("settings have defaults and only accept sensible whole numbers", async () => {
+  const conn = await openRepo({ dbFile: ":memory:" });
+  assert.deepEqual(await getSettings(conn), { staleDays: 3, wipLimit: 4, days: 14, syncMinutes: 30, syncDays: 90 });
+  assert.deepEqual(await saveSettings(conn, { staleDays: 5, unknown: 9 }), { staleDays: 5, wipLimit: 4, days: 14, syncMinutes: 30, syncDays: 90 });
+  await assert.rejects(() => saveSettings(conn, { days: 0 }), /from 1 to 365/);
+  await assert.rejects(() => saveSettings(conn, { wipLimit: 2.5 }), /whole number/);
+  assert.equal((await getSettings(conn)).staleDays, 5);
 });
 
-test("the dashboard period comes from settings", () => {
-  const conn = db.open(":memory:");
+test("the dashboard period comes from settings", async () => {
+  const conn = await openRepo({ dbFile: ":memory:" });
   const issue = (key, at) => ({ key, project: "A", summary: "x", status: "Done", statusCategory: "done", created: at, updated: at, statusSince: at });
-  saveData(conn, { source: "csv", projects: [{ key: "A" }], issues: [issue("A-1", NOW - 20 * D), issue("A-2", NOW - 2 * D)] });
-  assert.equal(getDashboard(conn, { now: NOW }).tickets.length, 1);
-  saveSettings(conn, { days: 30 });
-  const dash = getDashboard(conn, { now: NOW });
+  await saveData(conn, { source: "csv", projects: [{ key: "A" }], issues: [issue("A-1", NOW - 20 * D), issue("A-2", NOW - 2 * D)] });
+  assert.equal((await getDashboard(conn, { now: NOW })).tickets.length, 1);
+  await saveSettings(conn, { days: 30 });
+  const dash = await getDashboard(conn, { now: NOW });
   assert.equal(dash.tickets.length, 2);
   assert.equal(dash.days, 30);
   assert.deepEqual(dash.settings, { staleDays: 3, wipLimit: 4 });
 });
 
-test("admin status choices win over the automatic guess, also for rework", () => {
+test("admin status choices win over the automatic guess, also for rework", async () => {
   const group = makeGrouper(new Map([["dev testing", "progress"], ["in qa", "review"]]));
   assert.equal(group("Dev Testing", "indeterminate"), "progress", "would be qa automatically");
   assert.equal(group("Ready for QA", "indeterminate"), "qa", "no override: automatic");
@@ -43,33 +43,33 @@ test("admin status choices win over the automatic guess, also for rework", () =>
   assert.equal(countRework([{ from: "In QA", to: "In Progress" }]), 1);
 });
 
-test("hidden people and their tickets are left out of the team view only", () => {
-  const conn = db.open(":memory:");
-  saveData(conn, makeFakeData({ now: NOW }));
-  conn.prepare("UPDATE members SET hidden = 1, edited = 1 WHERE name = 'Asha Patil'").run();
-  const team = getDashboard(conn, { now: NOW });
+test("hidden people and their tickets are left out of the team view only", async () => {
+  const conn = await openRepo({ dbFile: ":memory:" });
+  await saveData(conn, makeFakeData({ now: NOW }));
+  conn.raw.prepare("UPDATE members SET hidden = 1, edited = 1 WHERE name = 'Asha Patil'").run();
+  const team = await getDashboard(conn, { now: NOW });
   assert.ok(!team.members.some(m => m.name === "Asha Patil"));
   assert.ok(!team.tickets.some(t => t.assignee === "Asha Patil"));
   // Asha herself still sees her own tickets
-  assert.ok(getDashboard(conn, { now: NOW, onlyMember: "Asha Patil" }).tickets.length > 0);
+  assert.ok((await getDashboard(conn, { now: NOW, onlyMember: "Asha Patil" })).tickets.length > 0);
 });
 
-test("admin edits to people survive re-imports and removing all projects", () => {
-  const conn = db.open(":memory:");
-  saveData(conn, makeFakeData({ now: NOW }));
-  conn.prepare("UPDATE members SET team = 'Platform', role = 'Architect', edited = 1 WHERE name = 'Asha Patil'").run();
-  saveData(conn, makeFakeData({ now: NOW }));
-  assert.deepEqual({ ...conn.prepare("SELECT team, role FROM members WHERE name = 'Asha Patil'").get() }, { team: "Platform", role: "Architect" });
-  removeProjects(conn, conn.prepare("SELECT key FROM projects").all().map(p => p.key));
-  assert.deepEqual(conn.prepare("SELECT name FROM members").all().map(m => m.name), ["Asha Patil"]);
+test("admin edits to people survive re-imports and removing all projects", async () => {
+  const conn = await openRepo({ dbFile: ":memory:" });
+  await saveData(conn, makeFakeData({ now: NOW }));
+  conn.raw.prepare("UPDATE members SET team = 'Platform', role = 'Architect', edited = 1 WHERE name = 'Asha Patil'").run();
+  await saveData(conn, makeFakeData({ now: NOW }));
+  assert.deepEqual({ ...conn.raw.prepare("SELECT team, role FROM members WHERE name = 'Asha Patil'").get() }, { team: "Platform", role: "Architect" });
+  await removeProjects(conn, conn.raw.prepare("SELECT key FROM projects").all().map(p => p.key));
+  assert.deepEqual(conn.raw.prepare("SELECT name FROM members").all().map(m => m.name), ["Asha Patil"]);
 });
 
 // ---- through the web server
 async function withServer(fn) {
-  const conn = db.open(":memory:");
-  saveData(conn, makeFakeData());
-  users.createUser(conn, { email: "boss@x.com", name: "Boss", role: "admin", password: PW });
-  users.createUser(conn, { email: "asha@x.com", name: "Asha", role: "user", member: "Asha Patil", password: PW });
+  const conn = await openRepo({ dbFile: ":memory:" });
+  await saveData(conn, makeFakeData());
+  await users.createUser(conn, { email: "boss@x.com", name: "Boss", role: "admin", password: PW });
+  await users.createUser(conn, { email: "asha@x.com", name: "Asha", role: "user", member: "Asha Patil", password: PW });
   const server = createApp(conn).listen(0);
   const base = `http://127.0.0.1:${server.address().port}`;
   const call = (p, { method = "GET", body, cookie } = {}) => fetch(base + p, {

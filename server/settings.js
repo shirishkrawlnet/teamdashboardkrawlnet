@@ -1,4 +1,4 @@
-// Dashboard settings an admin can change on the Settings page (stored in SQLite).
+// Dashboard settings an admin can change on the Settings page (stored through the repo).
 const DEFAULTS = { staleDays: 3, wipLimit: 4, days: 14, syncMinutes: 30, syncDays: 90 };
 const LIMITS = { staleDays: [1, 60], wipLimit: [1, 50], days: [1, 365], syncMinutes: [0, 1440], syncDays: [7, 365] };
 const LABELS = {
@@ -8,21 +8,20 @@ const LABELS = {
 
 class SettingsError extends Error {}
 
-function getSettings(db) {
-  const stored = Object.fromEntries(db.prepare("SELECT key, value FROM settings").all().map(r => [r.key, Number(r.value)]));
+async function getSettings(repo) {
+  const stored = Object.fromEntries((await repo.settingRows()).map(r => [r.key, Number(r.value)]));
   return Object.fromEntries(Object.entries(DEFAULTS).map(([k, d]) => [k, Number.isInteger(stored[k]) ? stored[k] : d]));
 }
 
 // Saves only known keys; every value must be a whole number within its limits
-function saveSettings(db, changes) {
-  const set = db.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value");
+async function saveSettings(repo, changes) {
   const valid = Object.entries(changes || {}).filter(([k]) => k in DEFAULTS).map(([k, v]) => {
     const n = Number(v), [min, max] = LIMITS[k];
     if (!Number.isInteger(n) || n < min || n > max) throw new SettingsError(`${LABELS[k]} must be a whole number from ${min} to ${max}`);
     return [k, n];
   });
-  for (const [k, n] of valid) set.run(k, String(n));
-  return getSettings(db);
+  await repo.setSettings(valid);
+  return getSettings(repo);
 }
 
 module.exports = { DEFAULTS, LIMITS, LABELS, getSettings, saveSettings, SettingsError };

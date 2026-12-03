@@ -4,6 +4,7 @@
 const express = require("express");
 const { createJiraClient } = require("./jira/client");
 const { encrypt, decrypt, SecretError } = require("./secret");
+const { ah } = require("./async");
 
 class ConnError extends Error {}
 
@@ -34,39 +35,35 @@ function checkInput(b) {
 function jiraConnectionRoutes(conn, { tokenKey = null, jiraFetch } = {}) {
   const api = express.Router();
   api.use(express.json({ limit: "20kb" }));
-  const get = id => conn.prepare("SELECT * FROM jira_connections WHERE id = ?").get(id);
+  const get = id => conn.connectionById(id);
 
-  api.get("/", (req, res) => {
-    res.json({
-      connections: conn.prepare("SELECT * FROM jira_connections ORDER BY user_id, label").all().map(publicConn),
-      keyReady: !!tokenKey,
-    });
-  });
+  api.get("/", ah(async (req, res) => {
+    res.json({ connections: (await conn.connectionRows()).map(publicConn), keyReady: !!tokenKey });
+  }));
 
   // { userId, label, baseUrl, email, token, projects }
-  api.post("/", (req, res) => {
+  api.post("/", ah(async (req, res) => {
     const userId = Number(req.body?.userId);
-    if (!conn.prepare("SELECT 1 FROM users WHERE id = ?").get(userId)) throw new ConnError("User not found");
+    if (!(await conn.userById(userId))) throw new ConnError("User not found");
     const c = checkInput(req.body || {});
-    const { lastInsertRowid } = conn.prepare(`INSERT INTO jira_connections
-      (user_id, label, base_url, email, token_enc, token_hint, projects, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(userId, c.label, c.baseUrl, c.email, encrypt(c.token, tokenKey), c.token.slice(-4), c.projects.join(",") || null, Date.now());
+    const id = await conn.insertConnection({ user_id: userId, label: c.label, base_url: c.baseUrl, email: c.email,
+      token_enc: encrypt(c.token, tokenKey), token_hint: c.token.slice(-4), projects: c.projects.join(",") || null, created: Date.now() });
     console.log(`${new Date().toISOString()} ${req.user.email} added Jira token "${c.label}" for user #${userId}`);
-    res.status(201).json({ connection: publicConn(get(Number(lastInsertRowid))) });
-  });
+    res.status(201).json({ connection: publicConn(await get(id)) });
+  }));
 
-  api.delete("/:id", (req, res) => {
-    const c = get(Number(req.params.id));
+  api.delete("/:id", ah(async (req, res) => {
+    const c = await get(Number(req.params.id));
     if (!c) return res.status(404).json({ error: "Token not found" });
-    conn.prepare("DELETE FROM jira_connections WHERE id = ?").run(c.id);
+    await conn.deleteConnection(c.id);
     console.log(`${new Date().toISOString()} ${req.user.email} deleted Jira token "${c.label}" of user #${c.user_id}`);
     res.json({ ok: true });
-  });
+  }));
 
   // Read-only check: who is this token? Saves the result so the page can show it.
   api.post("/:id/test", async (req, res, next) => {
     try {
-      const c = get(Number(req.params.id));
+      const c = await get(Number(req.params.id));
       if (!c) return res.status(404).json({ error: "Token not found" });
       let ok = false, message;
       try {
@@ -78,9 +75,8 @@ function jiraConnectionRoutes(conn, { tokenKey = null, jiraFetch } = {}) {
       } catch (err) {
         message = err instanceof SecretError ? err.message : `Failed: ${err.message}`;
       }
-      conn.prepare("UPDATE jira_connections SET tested_at = ?, test_ok = ?, test_message = ? WHERE id = ?")
-        .run(Date.now(), ok ? 1 : 0, message, c.id);
-      res.json({ connection: publicConn(get(c.id)) });
+      await conn.setConnectionTest(c.id, Date.now(), ok, message);
+      res.json({ connection: publicConn(await get(c.id)) });
     } catch (err) { next(err); }
   });
 

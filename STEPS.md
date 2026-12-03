@@ -20,6 +20,11 @@ in Jira, and the tests in `test/jira-client.test.js` must always pass.
 | 6b. Timeline tab | Dashboard gets 2 tabs: **Timeline** (each ticket a person worked on, now or before, as bars over time) and **Overview** (the old dashboard) | Pick a person, see their tickets including ones now with others | Done |
 | 6c. Jira tokens per user | Admin adds one or more Jira API tokens per user (encrypted), with a Test button | Test says "Works: logged in to Jira as ..." | Done |
 | 6d. Jira history sync | Use each user's tokens to fetch their tickets + history (read-only) | Timeline shows real reassignments | Done |
+| M1. MongoDB design | Collections, config (`DB_DRIVER`, `MONGODB_URI`), driver installed: `docs/MONGODB-DESIGN.md` | Read the design; `npm test` passes | Done |
+| M2. Data layer | All SQL moved behind one async repo (`server/repo/`); callers and tests use it; behavior unchanged | `npm test` passes, app works as before | Done |
+| M3. MongoDB repo | `server/repo/mongodb.js` with the same methods; same tests on both databases | Tests pass with `DB_DRIVER=mongodb` | To do |
+| M4. Migrate data | Script copies the SQLite data into MongoDB and compares counts | Counts match | To do |
+| M5. Switch over | MongoDB becomes the default; docs updated; SQLite code removed | App runs on MongoDB | To do |
 | 7. Harden + deploy | Security, backups, README | Runs on a server for the team | To do |
 
 ## Step 6d checklist: Jira history sync

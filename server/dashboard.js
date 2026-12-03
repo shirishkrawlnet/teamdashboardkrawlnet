@@ -10,22 +10,24 @@ const D = 24 * 3600e3;
 // onlyMember (a Jira assignee name) limits everything to the tickets that person worked on
 // (same rule as the Timeline: assigned now or before, logged time, or changed the status);
 // leave it undefined for the full team view (admins), which leaves out hidden people.
-function getDashboard(db, { now = Date.now(), days, onlyMember } = {}) {
-  const settings = getSettings(db);
+// onlyRegistered (admin team view): the team is only people with a login on this dashboard and a
+// Jira person linked; tickets assigned to anyone else are left out (unassigned ones stay).
+async function getDashboard(repo, { now = Date.now(), days, onlyMember, onlyRegistered = false } = {}) {
+  const settings = await getSettings(repo);
   days = days || settings.days;
   const cutoff = now - days * D;
   const mine = onlyMember !== undefined;
-  const group = makeGrouper(loadStatusMap(db));
-  const hidden = new Set(mine ? [] : db.prepare("SELECT name FROM members WHERE hidden = 1").all().map(m => m.name));
-  const myKeys = new Set(mine && onlyMember ? workedOnKeys(db, onlyMember) : []);
+  const group = makeGrouper(await loadStatusMap(repo));
+  const memberRows = await repo.memberRows();
+  const hidden = new Set(mine ? [] : memberRows.filter(m => m.hidden).map(m => m.name));
+  const myKeys = new Set(mine && onlyMember ? await workedOnKeys(repo, onlyMember) : []);
+  const registered = onlyRegistered && !mine
+    ? new Set((await repo.registeredPeople()).map(p => p.name))
+    : null;
+  const inTeam = name => !hidden.has(name) && (!registered || name == null || registered.has(name));
 
-  const rows = db.prepare(`
-    SELECT i.key, i.project_key, i.summary, i.type, i.priority, i.status, i.status_category, i.assignee,
-           i.created, i.updated, i.status_since, i.estimate_hours, i.logged_hours, COALESCE(i.source, p.source) AS source
-    FROM issues i JOIN projects p ON p.key = i.project_key
-    WHERE (i.status_category <> 'done' OR i.status_since >= ? OR i.updated >= ?)
-    ORDER BY i.key`).all(cutoff, cutoff)
-    .filter(r => mine ? myKeys.has(r.key) : !hidden.has(r.assignee));
+  const rows = (await repo.dashboardIssues(cutoff))
+    .filter(r => mine ? myKeys.has(r.key) : inTeam(r.assignee));
 
   const byKey = new Map(rows.map(r => [r.key, {
     key: r.key, project: r.project_key, summary: r.summary, type: r.type, priority: r.priority,
@@ -37,28 +39,31 @@ function getDashboard(db, { now = Date.now(), days, onlyMember } = {}) {
   }]));
 
   const history = new Map();
-  for (const h of db.prepare("SELECT issue_key, at, from_status, to_status FROM status_changes ORDER BY at").all()) {
+  for (const h of await repo.allStatusChanges()) {
     if (!byKey.has(h.issue_key)) continue;
     if (!history.has(h.issue_key)) history.set(h.issue_key, []);
     history.get(h.issue_key).push({ from: h.from_status, to: h.to_status });
   }
   for (const [key, list] of history) byKey.get(key).iterations = countRework(list, group);
-  for (const c of db.prepare("SELECT issue_key, at, author, body FROM comments ORDER BY at").all()) {
+  for (const c of await repo.allComments()) {
     byKey.get(c.issue_key)?.comments.push({ author: c.author, text: c.body, at: c.at });
   }
 
   const tickets = [...byKey.values()];
   const inView = new Set(tickets.map(t => t.project));
-  const projects = db.prepare("SELECT key, name, source FROM projects ORDER BY key").all()
+  const projects = (await repo.projectRows())
     .filter(p => !mine || inView.has(p.key));
   const assignees = new Set(tickets.map(t => t.assignee).filter(Boolean));
-  // Everyone with a ticket in view, plus known team members (who may have nothing open)
-  const members = db.prepare("SELECT name, role, team FROM members ORDER BY name").all()
-    .filter(m => mine ? m.name === onlyMember : !hidden.has(m.name) && (assignees.has(m.name) || m.team))
+  // Everyone with a ticket in view, plus known team members (who may have nothing open);
+  // in the registered-only team view every registered user is listed, even with nothing open
+  const members = memberRows
+    .filter(m => mine ? m.name === onlyMember
+      : inTeam(m.name) && (registered ? registered.has(m.name) : assignees.has(m.name) || m.team))
     .map(m => ({ id: m.name, name: m.name, role: m.role || "Member", team: m.team || "No team" }));
 
   return {
     now, days, statuses: GROUPS, projects, members, tickets,
+    ...(registered ? { registered: registered.size } : {}),
     settings: { staleDays: settings.staleDays, wipLimit: settings.wipLimit },
     sources: [...new Set(projects.map(p => p.source))],
   };

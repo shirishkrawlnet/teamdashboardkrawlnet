@@ -151,7 +151,7 @@ async function change(id, changes, done) {
 $("list").addEventListener("change", e => {
   const sel = e.target.closest("select[data-f]");
   if (!sel) return;
-  const id = Number(sel.closest("tr").dataset.id);
+  const id = Number(sel.closest("tr[data-id]").dataset.id);
   const u = state.users.find(x => x.id === id);
   change(id, { [sel.dataset.f]: sel.value || null }, `Saved ${u.name}.`);
 });
@@ -159,7 +159,7 @@ $("list").addEventListener("change", e => {
 $("list").addEventListener("click", e => {
   const b = e.target.closest("button[data-a]");
   if (!b) return;
-  const id = Number(b.closest("tr").dataset.id);
+  const id = Number(b.closest("tr[data-id]").dataset.id);
   const u = state.users.find(x => x.id === id);
   if (b.dataset.a === "jira") {
     openJira.has(id) ? openJira.delete(id) : openJira.add(id);

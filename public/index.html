@@ -149,6 +149,10 @@ tr.detail td { background: var(--surface-2); padding: 4px 10px 12px 50px; white-
 
 footer { max-width: 1240px; margin: 0 auto; padding: 4px 16px 28px; color: var(--muted); font-size: 12px; }
 
+/* Admin "View as": a strip saying whose view this is */
+.viewing { background: var(--warn-bg); color: var(--text); border-radius: 10px; padding: 10px 14px; font-size: 13px; }
+.viewing .link { font-size: 13px; }
+
 /* Tabs */
 .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); }
 .tabs button { background: none; border: 0; border-bottom: 2px solid transparent; padding: 8px 14px; margin-bottom: -1px;
@@ -208,6 +212,7 @@ footer { max-width: 1240px; margin: 0 auto; padding: 4px 16px 28px; color: var(-
         <a href="/account">My account</a> · <button class="link" id="logout">Log out</button></div>
     </div>
     <div class="filters">
+      <select id="f-as" aria-label="View as" title="See the dashboard exactly as one person sees it" hidden></select>
       <select id="f-days" aria-label="Period"></select>
       <select id="f-project" aria-label="Project"></select>
       <select id="f-team" aria-label="Team"></select>
@@ -217,6 +222,7 @@ footer { max-width: 1240px; margin: 0 auto; padding: 4px 16px 28px; color: var(-
 </header>
 
 <main>
+  <div class="viewing" id="viewing" hidden></div>
   <nav class="tabs" role="tablist">
     <button role="tab" id="tab-btn-timeline" data-tab="timeline" aria-selected="true">Timeline</button>
     <button role="tab" id="tab-btn-overview" data-tab="overview" aria-selected="false">Overview</button>
@@ -280,10 +286,13 @@ const PERIODS = [7, 14, 30, 90, 180, 365];
 let askDays = Number(new URLSearchParams(location.search).get("days"));
 try { if (!PERIODS.includes(askDays)) askDays = Number(localStorage.getItem("ov-days")); } catch {}
 if (!PERIODS.includes(askDays)) askDays = 0;
+// Admin "View as": ?as=<Jira person> (the server ignores it for normal users)
+const askAs = new URLSearchParams(location.search).get("as") || "";
+const query = new URLSearchParams({ ...(askDays ? { days: askDays } : {}), ...(askAs ? { as: askAs } : {}) }).toString();
 
 let DATA;
 try {
-  const res = await fetch("/api/dashboard" + (askDays ? `?days=${askDays}` : ""));
+  const res = await fetch("/api/dashboard" + (query ? `?${query}` : ""));
   if (res.status === 401) { location.href = "/login"; await new Promise(() => {}); }
   if (!res.ok) throw new Error(`the server answered ${res.status}`);
   DATA = await res.json();
@@ -296,24 +305,47 @@ const USER = DATA.user, IS_ADMIN = USER.role === "admin";
 const escText = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 $("me").textContent = `${USER.name}${IS_ADMIN ? " (admin)" : ""}`;
 $("admin-links").hidden = !IS_ADMIN;
-if (!IS_ADMIN) {
-  $("title").textContent = "My Tickets";
-  document.title = "My Tickets";
-  $("f-team").hidden = $("f-search").hidden = true;
-  $("members-title").textContent = "My work";
+// One person's view: a normal user always; an admin who picked someone in "View as"
+const PERSON = IS_ADMIN ? DATA.viewAs : USER.member;
+const urlWith = changes => {
+  const p = new URLSearchParams(location.search);
+  for (const [k, v] of Object.entries(changes)) v ? p.set(k, v) : p.delete(k);
+  return "?" + p.toString();
+};
+if (IS_ADMIN) {
+  const known = DATA.people.some(p => p.name === DATA.viewAs);
+  $("f-as").innerHTML = `<option value="">View as: whole team</option>` +
+    DATA.people.map(p => `<option value="${escText(p.name)}"${p.name === DATA.viewAs ? " selected" : ""}>View as: ${
+      escText(p.name)}${p.hidden ? " (hidden)" : ""}</option>`).join("") +
+    (DATA.viewAs && !known ? `<option selected>View as: ${escText(DATA.viewAs)}</option>` : "");
+  $("f-as").hidden = false;
+  $("f-as").onchange = e => { location.search = urlWith({ as: e.target.value }); };
 }
-if (IS_ADMIN && !DATA.tickets.length) {
-  stop(`No tickets yet. <a href="/data">Upload a Jira CSV export</a> on the Data page (or run <b>npm run load-fake</b> for demo data).`);
+if (PERSON) {
+  const title = IS_ADMIN ? `${PERSON}'s tickets` : "My Tickets";
+  $("title").textContent = document.title = title;
+  $("f-team").hidden = $("f-search").hidden = true;
+  $("members-title").textContent = IS_ADMIN ? `${PERSON}'s work` : "My work";
+}
+if (IS_ADMIN && PERSON) {
+  $("viewing").hidden = false;
+  $("viewing").innerHTML = `Viewing as <b>${escText(PERSON)}</b>: both tabs show exactly what ${escText(PERSON)} sees after logging in.
+    <a href="${escText(urlWith({ as: "" }))}">Back to whole team</a>`;
+}
+if (IS_ADMIN && !PERSON && !DATA.registered) {
+  stop(`No registered users yet. The team view shows only people with a login here: add them on the
+    <a href="/users">Users</a> page and set their <b>Jira person</b>.`);
 }
 if (!IS_ADMIN && !USER.member) {
   stop(`Your login is not linked to a Jira person yet. Ask your admin to set it on the Users page.`);
 }
-// A user with nothing assigned now can still have past tickets on the Timeline tab
+// A person with nothing open or recent can still have past tickets on the Timeline tab
 // (the Overview sections are hidden, not removed: the code below still fills them in)
 if (!DATA.tickets.length) {
   for (const el of $("tab-overview").children) el.style.display = "none";
-  $("tab-overview").insertAdjacentHTML("afterbegin", `<section class="card"><div class="empty">No open or recent tickets are
-    assigned to <b>${escText(USER.member)}</b> right now. The Timeline tab shows tickets you worked on before.</div></section>`);
+  $("tab-overview").insertAdjacentHTML("afterbegin", `<section class="card"><div class="empty">No open or recent tickets for
+    <b>${PERSON ? escText(PERSON) : "the registered users"}</b> in this period. Try a longer period, or the Timeline tab for older work${
+    PERSON ? "" : `. To load more, sync Jira or upload a CSV on the <a href="/data">Data</a> page`}.</div></section>`);
 }
 
 // ---- tabs: Timeline (one person's tickets over time) and Overview (team status)
@@ -322,7 +354,8 @@ function showTab(name) {
   $("tab-timeline").hidden = name !== "timeline";
   $("tab-overview").hidden = name !== "overview";
   // The project/team/member filters at the top belong to the Overview tab
-  document.querySelector(".filters").style.visibility = name === "overview" ? "visible" : "hidden";
+  // ("View as" stays: it applies to both tabs)
+  for (const el of document.querySelectorAll(".filters > :not(#f-as)")) el.style.visibility = name === "overview" ? "visible" : "hidden";
   try { localStorage.setItem("tab", name); } catch {}
 }
 document.querySelector(".tabs").onclick = e => { const b = e.target.closest("button[data-tab]"); if (b) showTab(b.dataset.tab); };
@@ -345,7 +378,7 @@ const MEMBERS = DATA.members;
 const TICKETS = DATA.tickets;
 // A user's Overview has every ticket they worked on, also ones assigned to someone else now.
 // Count them all as theirs; nowWith keeps who has the ticket today.
-if (!IS_ADMIN) for (const t of TICKETS) { t.nowWith = t.assignee; t.assignee = USER.member; }
+if (PERSON) for (const t of TICKETS) { t.nowWith = t.assignee; t.assignee = PERSON; }
 const holder = t => (t.nowWith !== undefined ? t.nowWith : t.assignee);
 const TEAMS = [...new Set(MEMBERS.map(m => m.team))].sort();
 // Rework needs status history, which fake data has and a CSV export does not
@@ -400,7 +433,7 @@ $("f-days").innerHTML = PERIODS.map(d => `<option value="${d}"${d === DATA.days 
   (PERIODS.includes(DATA.days) ? "" : `<option value="${DATA.days}" selected>Last ${DATA.days} days</option>`);
 $("f-days").onchange = e => {
   try { localStorage.setItem("ov-days", e.target.value); } catch {}
-  location.search = `?days=${e.target.value}`;
+  location.search = urlWith({ days: e.target.value });
 };
 $("f-team").onchange = e => { state.team = e.target.value; render(); };
 $("f-search").oninput = e => { state.q = e.target.value.trim().toLowerCase(); render(); };
@@ -748,7 +781,7 @@ document.addEventListener("click", e => {
 document.addEventListener("keydown", e => { if (e.key === "Escape") closeModal(); });
 
 if (TICKETS.length) render();
-initTimeline({ root: $("tab-timeline"), isAdmin: IS_ADMIN, byKey, esc, dot }).load();
+initTimeline({ root: $("tab-timeline"), isAdmin: IS_ADMIN, fixedMember: IS_ADMIN ? PERSON : null, byKey, esc, dot }).load();
 </script>
 </body>
 </html>

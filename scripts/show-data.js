@@ -1,7 +1,7 @@
 // Shows what is in the database, per project.
 // Run with: npm run show-data
 const { loadConfig } = require("../server/config");
-const db = require("../server/db");
+const { openRepo } = require("../server/repo");
 const { summary } = require("../server/store");
 
 function printSummary(rows) {
@@ -18,14 +18,14 @@ function printSummary(rows) {
 }
 
 if (require.main === module) {
-  try {
-    const conn = db.open(loadConfig().dbFile);
-    printSummary(summary(conn));
-    conn.close();
-  } catch (err) {
+  (async () => {
+    const conn = await openRepo(loadConfig());
+    printSummary(await summary(conn));
+    await conn.close();
+  })().catch(err => {
     console.error(`\n${err.message}\n`);
     process.exit(1);
-  }
+  });
 }
 
 module.exports = { printSummary };

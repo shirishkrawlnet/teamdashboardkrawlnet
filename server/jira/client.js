@@ -37,7 +37,8 @@ class JiraError extends Error {
 }
 
 const FRIENDLY = {
-  401: "Jira rejected the login: check JIRA_EMAIL and JIRA_API_TOKEN",
+  401: "Jira rejected the login: the email and API token do not match. Use the email of the Atlassian account " +
+    "that created the token, and paste the whole token (it may also be revoked or expired)",
   403: "The Jira account has no permission for this (it needs Browse Projects)",
   404: "Not found in Jira: check JIRA_BASE_URL or the project/issue key",
 };

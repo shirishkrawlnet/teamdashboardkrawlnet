@@ -30,8 +30,8 @@ function groupFor(name, category = null) {
 }
 
 // Admin overrides: Map of lower-case status name -> group id
-function loadStatusMap(db) {
-  return new Map(db.prepare("SELECT name, group_id FROM status_map").all().map(r => [r.name.toLowerCase(), r.group_id]));
+async function loadStatusMap(repo) {
+  return new Map((await repo.statusMapRows()).map(r => [r.name.toLowerCase(), r.group_id]));
 }
 
 // groupFor with the admin's overrides applied first

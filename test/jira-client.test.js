@@ -109,7 +109,7 @@ test("gives up after max retries on 5xx", async () => {
 
 test("401 gives a friendly message", async () => {
   const f = fakeFetch({ status: 401, json: {} });
-  await assert.rejects(make(f).get("/rest/api/3/myself"), /check JIRA_EMAIL and JIRA_API_TOKEN/);
+  await assert.rejects(make(f).get("/rest/api/3/myself"), /rejected the login: the email and API token do not match/);
 });
 
 test("getAllPages follows startAt until isLast", async () => {

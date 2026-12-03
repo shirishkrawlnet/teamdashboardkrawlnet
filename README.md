@@ -54,7 +54,8 @@ available from fake data, or later from Jira.
 ```
 server/
   config.js          reads and checks .env
-  db.js              SQLite database (one file in data/)
+  db.js              SQLite schema and connection (one file in data/)
+  repo/              the data layer: every database question is a method here (see docs/MONGODB-DESIGN.md)
   store.js           saves data from any source into the database
   sources/fake.js    invented demo data
   sources/csv.js     reads a Jira CSV export

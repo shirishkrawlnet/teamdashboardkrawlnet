@@ -7,15 +7,17 @@ const fmtDay = ts => new Date(ts).toLocaleDateString(undefined, { day: "numeric"
 const fmtDT = ts => new Date(ts).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const hrs = h => `${Math.round(h * 10) / 10}h`;
 
-export function initTimeline({ root, isAdmin, byKey, esc, dot }) {
-  const state = { member: null, days: 30, project: "all", data: null };
+// fixedMember: an admin's "View as" person; the timeline then shows only them, with no picker
+export function initTimeline({ root, isAdmin, fixedMember = null, byKey, esc, dot }) {
+  const state = { member: fixedMember, days: 30, project: "all", data: null };
+  const picker = isAdmin && !fixedMember;
   try { state.days = Number(localStorage.getItem("tl-days")) || 30; } catch {}
 
   root.innerHTML = `<section class="card">
     <div class="tl-top">
       <h2>Ticket timeline <small id="tl-sub"></small></h2>
       <div class="tl-controls">
-        ${isAdmin ? `<select id="tl-member" aria-label="Person"></select>` : ""}
+        ${picker ? `<select id="tl-member" aria-label="Person"></select>` : ""}
         <select id="tl-days" aria-label="Period">
           ${[7, 14, 30, 90, 180, 365].map(d => `<option value="${d}"${d === state.days ? " selected" : ""}>Last ${d} days</option>`).join("")}
         </select>
@@ -38,9 +40,9 @@ export function initTimeline({ root, isAdmin, byKey, esc, dot }) {
     state.member = state.data.member;
     // Timeline tickets carry everything the Overview ones do, plus who had them over time
     for (const t of state.data.tickets) byKey.set(t.key, t);
-    if (isAdmin) {
+    if (picker) {
       $("tl-member").innerHTML = state.data.people.map(p => `<option value="${esc(p.name)}"${p.name === state.member ? " selected" : ""}>${
-        esc(p.name)}${p.hidden ? " (hidden)" : ` · ${esc(p.team)}`}</option>`).join("") || `<option>No people yet</option>`;
+        esc(p.name)}${p.hidden ? " (hidden)" : ` · ${esc(p.team)}`}</option>`).join("") || `<option>No registered users yet</option>`;
     }
     const projects = [...new Set(state.data.tickets.map(t => t.project))].sort();
     if (state.project !== "all" && !projects.includes(state.project)) state.project = "all";
@@ -53,7 +55,7 @@ export function initTimeline({ root, isAdmin, byKey, esc, dot }) {
     const { data } = state;
     const who = data.member;
     if (!who) {
-      $("tl").innerHTML = `<div class="empty">${isAdmin ? "No people yet: load or upload tickets first." :
+      $("tl").innerHTML = `<div class="empty">${isAdmin ? "No registered users with a Jira person yet. Add a user and link their Jira person on the <a href=\"/users\">Users</a> page." :
         "Your login is not linked to a Jira person yet. Ask your admin to set it on the Users page."}</div>`;
       $("tl-summary").innerHTML = $("tl-legend").innerHTML = "";
       return;

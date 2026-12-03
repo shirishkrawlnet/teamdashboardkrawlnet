@@ -14,7 +14,13 @@ pages consistent with it: sober, light/dark tokens, no frameworks.
 
 ## Decisions (do not change without asking)
 - **Keep it simple, CRUD style.** Node + Express, plain HTML/JS pages in `public/`, no build step.
-- **Database: SQLite** via built-in `node:sqlite` (file `data/team-status.db`, not in git).
+- **Database: moving from SQLite to MongoDB (user's choice, 2026-12-03).** MongoDB runs on the
+  **company server**; the existing SQLite data is **migrated**. Plan and collection design:
+  `docs/MONGODB-DESIGN.md`. Steps M1 (design, config, driver) and M2 (data layer) are done:
+  all database work is behind the async **repo** (`server/repo/`; callers never write SQL;
+  `DB_DRIVER=sqlite` is still the default). Next: M3 (`server/repo/mongodb.js`), M4 (migration
+  script), M5 (switch over). Until M5, SQLite stays the working database.
+- **SQLite (current)** via built-in `node:sqlite` (file `data/team-status.db`, not in git).
   The Word plan (`Team-Status-App-Build-Plan.docx`) still describes MongoDB and a live
   Jira sync. That plan is **outdated** on those points: the user moved to SQLite and CSV first.
 - **Jira connection: starting now (user's choice, 2026-11-03).** Until the sync is built, data
@@ -33,7 +39,12 @@ pages consistent with it: sober, light/dark tokens, no frameworks.
   Users page) **worked on**: assigned now or before, logged time, or changed the status
   (`workedOnKeys` in `server/timeline.js`, used by both tabs; user's choice 2026-11-05, so a
   ticket that moved to someone else still shows, marked "now with ..."). The server filters;
-  never trust the browser.
+  never trust the browser. Admins have **"View as"** (header dropdown, `?as=<Jira person>`):
+  both tabs then show exactly what that user sees; `as=` is ignored for normal users.
+  The admin's person pickers list only **registered users** (active login with a Jira person
+  linked), not every Jira assignee (user's choice, `timelinePeople`). The admin's whole-team
+  Overview also counts only registered users (`getDashboard(..., { onlyRegistered })`):
+  tickets of non-registered assignees are left out; unassigned tickets stay.
 - **Different Jira sites are expected.** Projects from several sites may share a key
   (e.g. two sites with PROF). Today projects are keyed by key only, so a second PROF
   upload replaces the first. Plan: identify projects by site + key (step 6 or the Jira step).

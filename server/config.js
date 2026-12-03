@@ -23,6 +23,16 @@ function loadConfig(env = process.env, { needJira = false } = {}) {
 
   const dbFile =val("DB_FILE") === ":memory:" ? ":memory:" : path.resolve(ROOT, val("DB_FILE") || "data/team-status.db");
 
+  // Which database: "sqlite" (default, DB_FILE) or "mongodb" (MONGODB_URI on the company server)
+  const dbDriver = (val("DB_DRIVER") || "sqlite").toLowerCase();
+  if (!["sqlite", "mongodb"].includes(dbDriver)) problems.push("DB_DRIVER must be sqlite or mongodb");
+  const mongoUri = val("MONGODB_URI");
+  if (dbDriver === "mongodb" && !/^mongodb(\+srv)?:\/\/.+/.test(mongoUri)) {
+    problems.push("MONGODB_URI must look like mongodb://user:password@host:27017 when DB_DRIVER=mongodb");
+  }
+  const mongoDb = val("MONGODB_DB") || "team_status";
+  if (!/^[A-Za-z0-9_-]{1,60}$/.test(mongoDb)) problems.push("MONGODB_DB must be a short name (letters, digits, _ or -)");
+
   // Only used to make ticket keys clickable links that open in your browser; never contacted
   const site = val("JIRA_BASE_URL").replace(/\/+$/, "");
   const jiraLinkBase = /^https:\/\/[^/]+$/.test(site) && !site.includes("your-site") ? `${site}/browse/` : null;
@@ -46,7 +56,7 @@ function loadConfig(env = process.env, { needJira = false } = {}) {
     throw new ConfigError(`Fix your .env file:\n  - ${problems.join("\n  - ")}`);
   }
 
-  return { port, dbFile, jira, jiraLinkBase, sessionHours, secureCookie, tokenKey };
+  return { port, dbDriver, dbFile, mongoUri, mongoDb, jira, jiraLinkBase, sessionHours, secureCookie, tokenKey };
 }
 
 module.exports = { loadConfig, ConfigError };
