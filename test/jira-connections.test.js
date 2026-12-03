@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { openRepo } = require("../server/repo");
+const { openTestRepo, rows, count } = require("./support");
 const users = require("../server/users");
 const { encrypt, decrypt, newKey, parseKey } = require("../server/secret");
 const { createApp } = require("../server/index");
@@ -23,7 +23,7 @@ test("tokens are encrypted; a wrong key or changed data cannot read them", async
 });
 
 async function withServer(fn, { tokenKey = KEY, jiraFetch } = {}) {
-  const conn = await openRepo({ dbFile: ":memory:" });
+  const conn = await openTestRepo();
   await users.createUser(conn, { email: "boss@x.com", name: "Boss", role: "admin", password: PW });
   const asha = await users.createUser(conn, { email: "asha@x.com", name: "Asha", role: "user", member: "Asha Patil", password: PW });
   const server = createApp(conn, { tokenKey, jiraFetch }).listen(0);
@@ -61,7 +61,7 @@ test("admin adds several tokens for one user; the token is never sent back or st
   const list = JSON.parse(listText);
   assert.equal(list.keyReady, true);
   assert.deepEqual(list.connections.map(c => c.label), ["Client Jira", "Krawlnet Jira"]);
-  for (const row of conn.raw.prepare("SELECT token_enc FROM jira_connections").all()) {
+  for (const row of await rows(conn, "jira_connections")) {
     assert.ok(!row.token_enc.includes(TOKEN), "token not stored as plain text");
     assert.equal(decrypt(row.token_enc, KEY), TOKEN);
   }

@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { openRepo } = require("../server/repo");
+const { openTestRepo, rows, count } = require("./support");
 const users = require("../server/users");
 const { saveData } = require("../server/store");
 const { makeFakeData } = require("../server/sources/fake");
@@ -10,9 +10,9 @@ const { workedOnKeys } = require("../server/timeline");
 const PW = "correct horse battery";
 
 test("passwords are hashed, never stored as text", async () => {
-  const conn = await openRepo({ dbFile: ":memory:" });
+  const conn = await openTestRepo();
   await users.createUser(conn, { email: "A@x.com", name: "A", role: "admin", password: PW });
-  const row = conn.raw.prepare("SELECT * FROM users").get();
+  const [row] = await rows(conn, "users");
   assert.equal(row.email, "a@x.com");
   assert.ok(row.password_hash.startsWith("scrypt$"));
   assert.ok(!row.password_hash.includes(PW));
@@ -21,7 +21,7 @@ test("passwords are hashed, never stored as text", async () => {
 });
 
 test("user rules: valid fields, short passwords, duplicates, always one admin", async () => {
-  const conn = await openRepo({ dbFile: ":memory:" });
+  const conn = await openTestRepo();
   await assert.rejects(() => users.createUser(conn, { email: "bad", name: "A", role: "admin", password: PW }), /valid email/);
   await assert.rejects(() => users.createUser(conn, { email: "a@x.com", name: "A", role: "boss", password: PW }), /Role/);
   await assert.rejects(() => users.createUser(conn, { email: "a@x.com", name: "A", role: "admin", password: "short" }), /at least 10/);
@@ -32,13 +32,13 @@ test("user rules: valid fields, short passwords, duplicates, always one admin", 
 });
 
 test("disabled users and expired sessions cannot get in", async () => {
-  const conn = await openRepo({ dbFile: ":memory:" });
+  const conn = await openTestRepo();
   await users.createUser(conn, { email: "a@x.com", name: "A", role: "admin", password: PW });
   const u = await users.createUser(conn, { email: "u@x.com", name: "U", role: "user", password: PW });
   const token = await users.createSession(conn, u.id, 1, 1000);
   assert.equal((await users.sessionUser(conn, token, 2000)).id, u.id);
   assert.equal(await users.sessionUser(conn, token, 1000 + 3600e3 + 1), null, "expired");
-  assert.equal(conn.raw.prepare("SELECT token_hash FROM sessions").get().token_hash.includes(token), false, "token not stored");
+  assert.equal((await rows(conn, "sessions"))[0].token_hash.includes(token), false, "token not stored");
   const t2 = await users.createSession(conn, u.id, 1);
   await users.updateUser(conn, u.id, { active: false });
   assert.equal(await users.sessionUser(conn, t2), null);
@@ -47,7 +47,7 @@ test("disabled users and expired sessions cannot get in", async () => {
 
 // ---- through the real web server
 async function withServer(fn) {
-  const conn = await openRepo({ dbFile: ":memory:" });
+  const conn = await openTestRepo();
   await saveData(conn, makeFakeData());
   await users.createUser(conn, { email: "boss@x.com", name: "Boss", role: "admin", password: PW });
   await users.createUser(conn, { email: "asha@x.com", name: "Asha", role: "user", member: "Asha Patil", password: PW });

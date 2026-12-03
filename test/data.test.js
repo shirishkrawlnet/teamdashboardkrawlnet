@@ -5,6 +5,7 @@ const path = require("path");
 const os = require("os");
 const { DatabaseSync } = require("node:sqlite");
 const { openRepo } = require("../server/repo");
+const { openTestRepo, rows, count, MONGO } = require("./support");
 const users = require("../server/users");
 const { saveData, removeProjects } = require("../server/store");
 const { makeFakeData } = require("../server/sources/fake");
@@ -13,7 +14,7 @@ const { createApp } = require("../server/index");
 const PW = "correct horse battery";
 const SAMPLE = fs.readFileSync(path.join(__dirname, "..", "samples", "jira-export-sample.csv"), "utf8");
 
-test("an older database gets the new loaded_at column", async () => {
+test("an older database gets the new loaded_at column", { skip: MONGO && "SQLite file format only" }, async () => {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ts-")), "old.db");
   const old = new DatabaseSync(file);
   old.exec("CREATE TABLE projects (key TEXT PRIMARY KEY, name TEXT NOT NULL, source TEXT NOT NULL); INSERT INTO projects VALUES ('A', 'A', 'csv');");
@@ -24,18 +25,18 @@ test("an older database gets the new loaded_at column", async () => {
 });
 
 test("removing projects drops their tickets and people with nothing left, but keeps linked people", async () => {
-  const conn = await openRepo({ dbFile: ":memory:" });
+  const conn = await openTestRepo();
   await saveData(conn, makeFakeData());
   await users.createUser(conn, { email: "a@x.com", name: "Asha", role: "user", member: "Asha Patil", password: PW });
-  const keys = conn.raw.prepare("SELECT key FROM projects").all().map(p => p.key);
+  const keys = (await rows(conn, "projects")).map(p => p.key);
   assert.equal(await removeProjects(conn, keys), keys.length);
-  assert.equal(conn.raw.prepare("SELECT COUNT(*) AS n FROM issues").get().n, 0);
-  assert.equal(conn.raw.prepare("SELECT COUNT(*) AS n FROM comments").get().n, 0);
-  assert.deepEqual(conn.raw.prepare("SELECT name FROM members").all().map(m => m.name), ["Asha Patil"]);
+  assert.equal(await count(conn, "issues"), 0);
+  assert.equal(await count(conn, "comments"), 0);
+  assert.deepEqual((await rows(conn, "members")).map(m => m.name), ["Asha Patil"]);
 });
 
 async function withServer(fn) {
-  const conn = await openRepo({ dbFile: ":memory:" });
+  const conn = await openTestRepo();
   await saveData(conn, makeFakeData());
   await users.createUser(conn, { email: "boss@x.com", name: "Boss", role: "admin", password: PW });
   await users.createUser(conn, { email: "asha@x.com", name: "Asha", role: "user", member: "Asha Patil", password: PW });
@@ -70,7 +71,7 @@ test("preview shows what is in the file and saves nothing", () => withServer(asy
   const p = await res.json();
   assert.equal(p.tickets, 4);
   assert.deepEqual(p.projects.map(x => [x.key, x.tickets, x.open, x.replaces]), [["DEMO", 4, 3, null]]);
-  assert.equal(conn.raw.prepare("SELECT COUNT(*) AS n FROM projects WHERE key = 'DEMO'").get().n, 0);
+  assert.equal((await rows(conn, "projects")).filter(p => p.key === "DEMO").length, 0);
 }));
 
 test("import saves the file; importing a project again replaces it", () => withServer(async ({ call, login, conn }) => {
@@ -83,7 +84,7 @@ test("import saves the file; importing a project again replaces it", () => withS
   const p = await (await call("/api/data/import/preview", { method: "POST", cookie: boss, body: { filename: "x.csv", text: smaller } })).json();
   assert.deepEqual(p.projects[0].replaces, { source: "csv", tickets: 4 });
   await call("/api/data/import", { method: "POST", cookie: boss, body: { filename: "x.csv", text: smaller } });
-  assert.equal(conn.raw.prepare("SELECT COUNT(*) AS n FROM issues WHERE project_key = 'DEMO'").get().n, 1);
+  assert.equal((await rows(conn, "issues")).filter(i => i.project_key === "DEMO").length, 1);
 
   const list = await (await call("/api/data/projects", { cookie: boss })).json();
   const demo = list.projects.find(x => x.key === "DEMO");
@@ -93,7 +94,7 @@ test("import saves the file; importing a project again replaces it", () => withS
 
 test("bad uploads get clear errors and change nothing", () => withServer(async ({ call, login, conn }) => {
   const boss = await login("boss@x.com");
-  const before = conn.raw.prepare("SELECT COUNT(*) AS n FROM issues").get().n;
+  const before = await count(conn, "issues");
   const cases = [
     [{ filename: "notes.txt", text: SAMPLE }, /\.csv file/],
     [{ filename: "a.csv", text: "   " }, /empty/],
@@ -105,13 +106,13 @@ test("bad uploads get clear errors and change nothing", () => withServer(async (
     assert.equal(res.status, 400, JSON.stringify(body).slice(0, 40));
     assert.match((await res.json()).error, msg);
   }
-  assert.equal(conn.raw.prepare("SELECT COUNT(*) AS n FROM issues").get().n, before);
+  assert.equal(await count(conn, "issues"), before);
 }));
 
 test("admin can remove a project; unknown project is a 404", () => withServer(async ({ call, login, conn }) => {
   const boss = await login("boss@x.com");
   assert.equal((await call("/api/data/projects/PROF", { method: "DELETE", cookie: boss, body: {} })).status, 200);
-  assert.equal(conn.raw.prepare("SELECT COUNT(*) AS n FROM issues WHERE project_key = 'PROF'").get().n, 0);
+  assert.equal((await rows(conn, "issues")).filter(i => i.project_key === "PROF").length, 0);
   assert.equal((await call("/api/data/projects/NOPE", { method: "DELETE", cookie: boss, body: {} })).status, 404);
 }));
 

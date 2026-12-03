@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { openRepo } = require("../server/repo");
+const { openTestRepo, rows, count } = require("./support");
 const users = require("../server/users");
 const { encrypt, newKey, parseKey } = require("../server/secret");
 const { saveData } = require("../server/store");
@@ -55,10 +55,10 @@ function fakeJira() {
 }
 
 async function setup({ projects = null } = {}) {
-  const conn = await openRepo({ dbFile: ":memory:" });
+  const conn = await openTestRepo();
   const u = await users.createUser(conn, { email: "sakshi@x.com", name: "Sakshi", role: "user", password: "correct horse battery" });
-  conn.raw.prepare(`INSERT INTO jira_connections (user_id, label, base_url, email, token_enc, token_hint, projects, created)
-    VALUES (?, 'zyte jira', ?, 'me@zyte.com', ?, 'abcd', ?, ?)`).run(u.id, SITE, encrypt("ATATT-token-abcd", KEY), projects, NOW);
+  await conn.insertConnection({ user_id: u.id, label: "zyte jira", base_url: SITE, email: "me@zyte.com",
+    token_enc: encrypt("ATATT-token-abcd", KEY), token_hint: "abcd", projects, created: NOW });
   return { conn, user: u };
 }
 
@@ -86,14 +86,14 @@ test("sync saves tickets with real status and assignment history, and only reads
   assert.equal(search.expand, "changelog");
   assert.ok(jira.calls.some(c => c.path === "/rest/api/3/issue/PROF-1/worklog"), "fetched the missing work log");
 
-  const issue = conn.raw.prepare("SELECT * FROM issues WHERE key = 'PROF-1'").get();
+  const issue = (await rows(conn, "issues")).find(i => i.key === "PROF-1");
   assert.deepEqual([issue.source, issue.assignee, issue.logged_hours, issue.estimate_hours], ["jira", "Neha Rao", 5, 8]);
-  assert.equal(conn.raw.prepare("SELECT site FROM projects WHERE key = 'PROF'").get().site, SITE);
-  assert.deepEqual(conn.raw.prepare("SELECT from_name, to_name FROM assignments ORDER BY at").all().map(a => [a.from_name, a.to_name]),
+  assert.equal((await rows(conn, "projects")).find(p => p.key === "PROF").site, SITE);
+  assert.deepEqual((await rows(conn, "assignments")).sort((a, b) => a.at - b.at).map(a => [a.from_name, a.to_name]),
     [[null, "Shirish Mandhare"], ["Shirish Mandhare", "Neha Rao"]]);
-  assert.equal(conn.raw.prepare("SELECT COUNT(*) AS n FROM status_changes").get().n, 3);
-  assert.equal(conn.raw.prepare("SELECT body FROM comments").get().body, "Looks good");
-  assert.equal(conn.raw.prepare("SELECT COUNT(*) AS n FROM worklogs").get().n, 2);
+  assert.equal(await count(conn, "status_changes"), 3);
+  assert.equal((await rows(conn, "comments"))[0].body, "Looks good");
+  assert.equal(await count(conn, "worklogs"), 2);
 
   // The login had no Jira person: it gets the token's Jira name
   assert.equal((await users.getUser(conn, user.id)).member, "Shirish Mandhare");
@@ -118,7 +118,7 @@ test("the next sync only asks for what changed since the last one", async () => 
   assert.ok(!/project in/.test(searches[0]), "no project filter when none was set");
   await syncer.syncAll({ full: true });
   assert.match(jira.calls.filter(c => c.path === "/rest/api/3/search/jql").at(-1).body.jql, /updated >= -90d/);
-  assert.equal(conn.raw.prepare("SELECT COUNT(*) AS n FROM issues").get().n, 1, "re-syncing does not duplicate");
+  assert.equal(await count(conn, "issues"), 1, "re-syncing does not duplicate");
 });
 
 test("Jira tickets are merged into a project: other tickets (e.g. from a CSV) stay", async () => {
@@ -127,29 +127,29 @@ test("Jira tickets are merged into a project: other tickets (e.g. from a CSV) st
   await saveData(conn, { source: "csv", projects: [{ key: "PROF" }], issues: [
     { key: "PROF-9", project: "PROF", summary: "From CSV", status: "To Do", statusCategory: "new", created: t, updated: t, statusSince: t }] });
   await createSyncer(conn, { tokenKey: KEY, jiraFetch: fakeJira().fetchImpl, log: () => {} }).syncAll();
-  assert.deepEqual(conn.raw.prepare("SELECT key, source FROM issues ORDER BY key").all().map(r => [r.key, r.source]),
+  assert.deepEqual((await rows(conn, "issues")).sort((a, b) => (a.key < b.key ? -1 : 1)).map(r => [r.key, r.source]),
     [["PROF-1", "jira"], ["PROF-9", "csv"]]);
 });
 
 test("a project key already loaded from another Jira site is skipped, not mixed", async () => {
   const { conn } = await setup();
-  conn.raw.prepare("INSERT INTO projects (key, name, source, site) VALUES ('PROF', 'Other Prof', 'jira', 'https://other.atlassian.net')").run();
+  await saveData(conn, { source: "jira", projects: [{ key: "PROF", name: "Other Prof" }], issues: [] }, NOW, { site: "https://other.atlassian.net" });
   const [r] = await createSyncer(conn, { tokenKey: KEY, jiraFetch: fakeJira().fetchImpl, log: () => {} }).syncAll();
   assert.match(r.message, /0 tickets updated.*skipped PROF \(same key already loaded from another Jira site\)/);
-  assert.equal(conn.raw.prepare("SELECT COUNT(*) AS n FROM issues").get().n, 0);
+  assert.equal(await count(conn, "issues"), 0);
 });
 
 test("a failing token is reported and does not stop the others", async () => {
   const { conn, user } = await setup();
-  conn.raw.prepare(`INSERT INTO jira_connections (user_id, label, base_url, email, token_enc, token_hint, created)
-    VALUES (?, 'broken', 'https://broken.atlassian.net', 'x@y.com', ?, 'zzzz', ?)`).run(user.id, encrypt("ATATT-bad-zzzz", KEY), NOW);
+  await conn.insertConnection({ user_id: user.id, label: "broken", base_url: "https://broken.atlassian.net", email: "x@y.com",
+    token_enc: encrypt("ATATT-bad-zzzz", KEY), token_hint: "zzzz", projects: null, created: NOW });
   const { fetchImpl } = fakeJira();
   const jiraFetch = (url, opts) => String(url).includes("broken")
     ? Promise.resolve(new Response("{}", { status: 401 })) : fetchImpl(url, opts);
   const results = await createSyncer(conn, { tokenKey: KEY, jiraFetch, log: () => {} }).syncAll();
   assert.deepEqual(results.map(r => r.ok), [true, false]);
   assert.match(results[1].message, /rejected the login/);
-  assert.equal(conn.raw.prepare("SELECT sync_ok FROM jira_connections WHERE label = 'broken'").get().sync_ok, 0);
+  assert.equal((await rows(conn, "jira_connections")).find(c => c.label === "broken").sync_ok, 0);
 });
 
 test("only admins can see or start a sync", async () => {

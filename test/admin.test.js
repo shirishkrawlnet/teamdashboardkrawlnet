@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { openRepo } = require("../server/repo");
+const { openTestRepo, rows, count } = require("./support");
 const users = require("../server/users");
 const { saveData, removeProjects } = require("../server/store");
 const { makeFakeData } = require("../server/sources/fake");
@@ -14,7 +14,7 @@ const NOW = new Date(2026, 10, 2, 12, 0).getTime();
 const D = 24 * 3600e3;
 
 test("settings have defaults and only accept sensible whole numbers", async () => {
-  const conn = await openRepo({ dbFile: ":memory:" });
+  const conn = await openTestRepo();
   assert.deepEqual(await getSettings(conn), { staleDays: 3, wipLimit: 4, days: 14, syncMinutes: 30, syncDays: 90 });
   assert.deepEqual(await saveSettings(conn, { staleDays: 5, unknown: 9 }), { staleDays: 5, wipLimit: 4, days: 14, syncMinutes: 30, syncDays: 90 });
   await assert.rejects(() => saveSettings(conn, { days: 0 }), /from 1 to 365/);
@@ -23,7 +23,7 @@ test("settings have defaults and only accept sensible whole numbers", async () =
 });
 
 test("the dashboard period comes from settings", async () => {
-  const conn = await openRepo({ dbFile: ":memory:" });
+  const conn = await openTestRepo();
   const issue = (key, at) => ({ key, project: "A", summary: "x", status: "Done", statusCategory: "done", created: at, updated: at, statusSince: at });
   await saveData(conn, { source: "csv", projects: [{ key: "A" }], issues: [issue("A-1", NOW - 20 * D), issue("A-2", NOW - 2 * D)] });
   assert.equal((await getDashboard(conn, { now: NOW })).tickets.length, 1);
@@ -44,9 +44,9 @@ test("admin status choices win over the automatic guess, also for rework", async
 });
 
 test("hidden people and their tickets are left out of the team view only", async () => {
-  const conn = await openRepo({ dbFile: ":memory:" });
+  const conn = await openTestRepo();
   await saveData(conn, makeFakeData({ now: NOW }));
-  conn.raw.prepare("UPDATE members SET hidden = 1, edited = 1 WHERE name = 'Asha Patil'").run();
+  await conn.updateMember("Asha Patil", { hidden: 1 });
   const team = await getDashboard(conn, { now: NOW });
   assert.ok(!team.members.some(m => m.name === "Asha Patil"));
   assert.ok(!team.tickets.some(t => t.assignee === "Asha Patil"));
@@ -55,18 +55,19 @@ test("hidden people and their tickets are left out of the team view only", async
 });
 
 test("admin edits to people survive re-imports and removing all projects", async () => {
-  const conn = await openRepo({ dbFile: ":memory:" });
+  const conn = await openTestRepo();
   await saveData(conn, makeFakeData({ now: NOW }));
-  conn.raw.prepare("UPDATE members SET team = 'Platform', role = 'Architect', edited = 1 WHERE name = 'Asha Patil'").run();
+  await conn.updateMember("Asha Patil", { team: "Platform", role: "Architect" });
   await saveData(conn, makeFakeData({ now: NOW }));
-  assert.deepEqual({ ...conn.raw.prepare("SELECT team, role FROM members WHERE name = 'Asha Patil'").get() }, { team: "Platform", role: "Architect" });
-  await removeProjects(conn, conn.raw.prepare("SELECT key FROM projects").all().map(p => p.key));
-  assert.deepEqual(conn.raw.prepare("SELECT name FROM members").all().map(m => m.name), ["Asha Patil"]);
+  const asha = (await rows(conn, "members")).find(m => m.name === "Asha Patil");
+  assert.deepEqual({ team: asha.team, role: asha.role }, { team: "Platform", role: "Architect" });
+  await removeProjects(conn, (await rows(conn, "projects")).map(p => p.key));
+  assert.deepEqual((await rows(conn, "members")).map(m => m.name), ["Asha Patil"]);
 });
 
 // ---- through the web server
 async function withServer(fn) {
-  const conn = await openRepo({ dbFile: ":memory:" });
+  const conn = await openTestRepo();
   await saveData(conn, makeFakeData());
   await users.createUser(conn, { email: "boss@x.com", name: "Boss", role: "admin", password: PW });
   await users.createUser(conn, { email: "asha@x.com", name: "Asha", role: "user", member: "Asha Patil", password: PW });

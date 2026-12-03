@@ -16,11 +16,15 @@
     "import-csv": "node scripts/import-csv.js",
     "show-data": "node scripts/show-data.js",
     "check-jira": "node scripts/check-jira.js",
-    "test": "node --test \"test/**/*.test.js\""
+    "test": "node --test \"test/**/*.test.js\"",
+    "test:mongo": "node scripts/test-mongo.js"
   },
   "dependencies": {
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "mongodb": "^7.9.1"
+  },
+  "devDependencies": {
+    "mongodb-memory-server": "^11.4.0"
   }
 }

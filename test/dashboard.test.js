@@ -2,7 +2,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
-const { openRepo } = require("../server/repo");
+const { openTestRepo, rows, count } = require("./support");
 const { saveData } = require("../server/store");
 const { makeFakeData } = require("../server/sources/fake");
 const { parseJiraCsv } = require("../server/sources/csv");
@@ -35,7 +35,7 @@ test("rework counts moves from QA back to development only", async () => {
 });
 
 test("dashboard counts rework from fake data history and matches the generator", async () => {
-  const conn = await openRepo({ dbFile: ":memory:" });
+  const conn = await openTestRepo();
   const data = makeFakeData({ now: NOW });
   await saveData(conn, data);
   const dash = await getDashboard(conn, { now: NOW });
@@ -48,7 +48,7 @@ test("dashboard counts rework from fake data history and matches the generator",
 });
 
 test("old closed tickets are left out, open ones stay", async () => {
-  const conn = await openRepo({ dbFile: ":memory:" });
+  const conn = await openTestRepo();
   const issue = (key, cat, at) => ({ key, project: "A", summary: "x", status: cat === "done" ? "Done" : "To Do",
     statusCategory: cat, created: at, updated: at, statusSince: at });
   await saveData(conn, { source: "csv", projects: [{ key: "A" }], issues: [
@@ -57,7 +57,7 @@ test("old closed tickets are left out, open ones stay", async () => {
 });
 
 test("CSV tickets have no history, members come from assignees", async () => {
-  const conn = await openRepo({ dbFile: ":memory:" });
+  const conn = await openTestRepo();
   await saveData(conn, parseJiraCsv(fs.readFileSync(path.join(__dirname, "..", "samples", "jira-export-sample.csv"), "utf8")));
   const dash = await getDashboard(conn, { now: NOW });
   assert.ok(dash.tickets.every(t => !t.hasHistory));
@@ -67,7 +67,7 @@ test("CSV tickets have no history, members come from assignees", async () => {
 });
 
 test("a user sees only tickets they worked on (also ones now with others) and only themselves", async () => {
-  const conn = await openRepo({ dbFile: ":memory:" });
+  const conn = await openTestRepo();
   await saveData(conn, makeFakeData({ now: NOW }));
   const dash = await getDashboard(conn, { now: NOW, onlyMember: "Asha Patil" });
   assert.ok(dash.tickets.length > 0);

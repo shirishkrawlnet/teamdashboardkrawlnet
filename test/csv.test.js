@@ -2,7 +2,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
-const { openRepo } = require("../server/repo");
+const { openTestRepo, rows, count } = require("./support");
 const { saveData } = require("../server/store");
 const { parseCsv, parseJiraDate, parseJiraCsv, CsvError } = require("../server/sources/csv");
 
@@ -54,11 +54,11 @@ test("sample Jira export is read correctly", async () => {
 });
 
 test("sample export saves into the database", async () => {
-  const conn = await openRepo({ dbFile: ":memory:" });
+  const conn = await openTestRepo();
   await saveData(conn, parseJiraCsv(SAMPLE));
-  assert.equal(conn.raw.prepare("SELECT COUNT(*) AS n FROM issues").get().n, 4);
-  assert.equal(conn.raw.prepare("SELECT COUNT(*) AS n FROM comments").get().n, 5);
-  assert.equal(conn.raw.prepare("SELECT COUNT(*) AS n FROM worklogs").get().n, 4);
+  assert.equal(await count(conn, "issues"), 4);
+  assert.equal(await count(conn, "comments"), 5);
+  assert.equal(await count(conn, "worklogs"), 4);
 });
 
 test("status category is guessed when the export has no category column", async () => {
