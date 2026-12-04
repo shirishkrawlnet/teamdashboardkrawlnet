@@ -8,7 +8,8 @@ For now it runs **without connecting to Jira**. Data comes from:
 - **Jira CSV export**: a file you download from Jira's website with the normal
   Export button (`npm run import-csv -- file.csv`)
 
-The database is SQLite, which is built into Node, so there is nothing to install.
+The database is **MongoDB** (set `MONGODB_URI` in `.env`; a local install works). Old SQLite data can be copied in with
+`npm run migrate-to-mongo`. SQLite still works with `DB_DRIVER=sqlite` until the SQLite code is removed.
 
 If Jira is connected later, it is **read-only**: all Jira access goes through
 `server/jira/client.js`, which can only read. Tests enforce this.
@@ -54,7 +55,7 @@ available from fake data, or later from Jira.
 ```
 server/
   config.js          reads and checks .env
-  db.js              SQLite schema and connection (one file in data/)
+  db.js              old SQLite schema and connection (kept for the migration)
   repo/              the data layer: every database question is a method here (see docs/MONGODB-DESIGN.md)
   store.js           saves data from any source into the database
   sources/fake.js    invented demo data

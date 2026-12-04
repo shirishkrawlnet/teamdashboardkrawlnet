@@ -23,12 +23,12 @@ function loadConfig(env = process.env, { needJira = false } = {}) {
 
   const dbFile =val("DB_FILE") === ":memory:" ? ":memory:" : path.resolve(ROOT, val("DB_FILE") || "data/team-status.db");
 
-  // Which database: "sqlite" (default, DB_FILE) or "mongodb" (MONGODB_URI on the company server)
-  const dbDriver = (val("DB_DRIVER") || "sqlite").toLowerCase();
+  // Which database: "mongodb" (default, MONGODB_URI) or "sqlite" (old file DB_FILE; kept until the company-server copy is done)
+  const dbDriver = (val("DB_DRIVER") || "mongodb").toLowerCase();
   if (!["sqlite", "mongodb"].includes(dbDriver)) problems.push("DB_DRIVER must be sqlite or mongodb");
   const mongoUri = val("MONGODB_URI");
   if (dbDriver === "mongodb" && !/^mongodb(\+srv)?:\/\/.+/.test(mongoUri)) {
-    problems.push("MONGODB_URI must look like mongodb://user:password@host:27017 when DB_DRIVER=mongodb");
+    problems.push("MONGODB_URI must look like mongodb://user:password@host:27017 (or set DB_DRIVER=sqlite to use the old file)");
   }
   const mongoDb = val("MONGODB_DB") || "team_status";
   if (!/^[A-Za-z0-9_-]{1,60}$/.test(mongoDb)) problems.push("MONGODB_DB must be a short name (letters, digits, _ or -)");

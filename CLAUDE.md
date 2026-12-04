@@ -14,15 +14,17 @@ pages consistent with it: sober, light/dark tokens, no frameworks.
 
 ## Decisions (do not change without asking)
 - **Keep it simple, CRUD style.** Node + Express, plain HTML/JS pages in `public/`, no build step.
-- **Database: moving from SQLite to MongoDB (user's choice, 2026-12-03).** MongoDB runs on the
-  **company server**; the existing SQLite data is **migrated**. Plan and collection design:
-  `docs/MONGODB-DESIGN.md`. Steps M1 (design, config, driver), M2 (data layer), M4 (`npm run migrate-to-mongo`, tested on a temporary MongoDB, not yet run on the company server) and M3 (`server/repo/mongodb.js`; `npm run test:mongo` runs
-  the same tests on a temporary MongoDB) are done:
-  all database work is behind the async **repo** (`server/repo/`; callers never write SQL;
-  `DB_DRIVER=sqlite` is still the default). Next: run M4 on the company server, then M5 (switch over). Until M5, SQLite stays the working database.
-- **SQLite (current)** via built-in `node:sqlite` (file `data/team-status.db`, not in git).
+- **Database: MongoDB (user's choice, 2026-12-03; default since M5 on 2026-12-04).** The app runs on a
+  **local MongoDB** now (service on this PC, `MONGODB_URI` in `.env`, database `team_status`); the SQLite data was
+  migrated into it with `npm run migrate-to-mongo` (all counts matched) and the user checked the pages. The
+  **company server** copy is postponed (user, 2026-12-04). Design: `docs/MONGODB-DESIGN.md`. M1 to M4 and M5 part 1
+  (MongoDB is the default) are done. All database work is behind the async **repo** (`server/repo/`; callers never
+  write SQL; `npm run test:mongo` runs the same tests on a temporary MongoDB). `DB_DRIVER=sqlite` still works.
+  **Next (M5 part 2):** after the company-server copy, remove the SQLite code (`server/repo/sqlite.js`, `server/db.js`,
+  the migration script). Do not remove it before: the migration script needs it.
+- **SQLite (old)** via built-in `node:sqlite` (file `data/team-status.db`, not in git, kept as a backup).
   The Word plan (`Team-Status-App-Build-Plan.docx`) still describes MongoDB and a live
-  Jira sync. That plan is **outdated** on those points: the user moved to SQLite and CSV first.
+  Jira sync. That plan is **outdated** on those points: the user moved to CSV first, then SQLite, now MongoDB.
 - **Jira connection: starting now (user's choice, 2026-11-03).** Until the sync is built, data
   comes from fake data (`npm run load-fake`) and Jira CSV exports on the admin **Data** page.
   The user accepts that Jira will see API use once tokens are used.

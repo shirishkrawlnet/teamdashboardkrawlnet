@@ -97,4 +97,6 @@ MONGODB_DB=team_status
   that already has data unless run with `--replace`, keeps tokens encrypted as they are (`TOKEN_KEY` must not change)
   and does not copy login sessions (everyone logs in again). `test/migrate.test.js` proves the app gives identical answers
   on the copy.
-- **M5**: switch the default, remove the SQLite path once everything is checked, update README, STEPS.md, CLAUDE.md.
+- **M5 part 1 (done, 2026-12-04)**: MongoDB is the default (`DB_DRIVER` defaults to `mongodb`); checked on a local MongoDB with the
+  migrated data.
+- **M5 part 2**: after the company-server copy, remove the SQLite code and update the docs.

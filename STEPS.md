@@ -4,7 +4,7 @@ We build one step at a time. After each step: run the tests, try it yourself,
 then save it in git before starting the next step.
 
 For now there's **no Jira connection**. Data comes from fake data and Jira CSV exports.
-The database is SQLite (built into Node, nothing to install).
+The database is MongoDB (default since M5). SQLite code is kept only until the company-server copy is done.
 
 If Jira is connected later, it is **read-only**: the app never changes anything
 in Jira, and the tests in `test/jira-client.test.js` must always pass.
@@ -24,7 +24,7 @@ in Jira, and the tests in `test/jira-client.test.js` must always pass.
 | M2. Data layer | All SQL moved behind one async repo (`server/repo/`); callers and tests use it; behavior unchanged | `npm test` passes, app works as before | Done |
 | M3. MongoDB repo | `server/repo/mongodb.js` with the same methods; the same tests run on both databases | `npm test` and `npm run test:mongo` both pass | Done |
 | M4. Migrate data | `npm run migrate-to-mongo` copies the SQLite data into MongoDB and compares counts (refuses to overwrite unless `--replace`) | Counts match | Done (tested on a temporary MongoDB; not yet run on the company server) |
-| M5. Switch over | MongoDB becomes the default; docs updated; SQLite code removed | App runs on MongoDB | To do |
+| M5. Switch over | MongoDB becomes the default; docs updated; SQLite code removed | App runs on MongoDB | Part 1 done: MongoDB is the default, tested on a local MongoDB (user OK 2026-12-04). Part 2 (remove SQLite code) waits for the company-server copy |
 | 7. Harden + deploy | Security, backups, README | Runs on a server for the team | To do |
 
 ## Step 6d checklist: Jira history sync
