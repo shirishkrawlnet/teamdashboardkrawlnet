@@ -109,7 +109,9 @@ test("Test only reads /myself with that user's token, and saves the result", asy
     assert.equal(r2.testOk, false);
     assert.match(r2.testMessage, /rejected the login/);
 
-    assert.ok(seen.every(s => s.method === "GET" && s.url === "https://krawlnet.atlassian.net/rest/api/3/myself"));
+    // Only GETs: /myself, and (after a rejected login) the public site lookup for scoped tokens, which sends no login
+    const lookup = "https://krawlnet.atlassian.net/_edge/tenant_info";
+    assert.ok(seen.every(s => s.method === "GET" && (s.url === "https://krawlnet.atlassian.net/rest/api/3/myself" || (s.url === lookup && !s.auth))));
 
     assert.equal((await call(`/api/jira-connections/${good.id}`, { method: "DELETE", cookie: boss, body: {} })).status, 200);
     assert.equal((await (await call("/api/jira-connections", { cookie: boss })).json()).connections.length, 1);

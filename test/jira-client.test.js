@@ -112,6 +112,42 @@ test("401 gives a friendly message", async () => {
   await assert.rejects(make(f).get("/rest/api/3/myself"), /rejected the login: the email and API token do not match/);
 });
 
+test("a scoped token: after a 401 the client retries through api.atlassian.com and stays there", async () => {
+  const f = fakeFetch(
+    { status: 401, json: {} },
+    { status: 200, json: { cloudId: "1a2b3c4d-0000-1111-2222-333344445555" } },
+    { status: 200, json: { displayName: "Vinay" } },
+    { status: 200, json: { values: [], isLast: true } });
+  const c = make(f);
+  assert.equal((await c.get("/rest/api/3/myself")).displayName, "Vinay");
+  assert.deepEqual(f.calls.map(x => x.url), [
+    "https://acme.atlassian.net/rest/api/3/myself",
+    "https://acme.atlassian.net/_edge/tenant_info",
+    "https://api.atlassian.com/ex/jira/1a2b3c4d-0000-1111-2222-333344445555/rest/api/3/myself"]);
+  assert.equal(f.calls[1].headers.Authorization, undefined, "the lookup sends no login");
+  assert.equal(f.calls[1].method, "GET");
+  await c.get("/rest/api/3/project/search");
+  assert.match(f.calls[3].url, /^https:\/\/api\.atlassian\.com\/ex\/jira\/1a2b3c4d.*\/rest\/api\/3\/project\/search$/);
+  assert.equal(f.calls[3].headers.Authorization, f.calls[0].headers.Authorization, "same credentials");
+});
+
+test("a scoped token that is also rejected on the gateway gives the scoped-token message", async () => {
+  const f = fakeFetch({ status: 401 }, { status: 200, json: { cloudId: "1a2b3c4d-0000-1111-2222-333344445555" } }, { status: 401 });
+  await assert.rejects(make(f).get("/rest/api/3/myself"), e => e instanceof JiraError && e.status === 401 && /read:jira-work/.test(e.message));
+  assert.equal(f.calls.length, 3);
+});
+
+test("a normal token is not affected, and the gateway is tried only once", async () => {
+  const f = fakeFetch({ status: 200, json: { ok: 1 } });
+  await make(f).get("/rest/api/3/myself");
+  assert.equal(f.calls.length, 1);
+  const g = fakeFetch({ status: 401 }, { status: 404 }, { status: 401 }, { status: 401 });
+  const c = make(g);
+  await assert.rejects(c.get("/rest/api/3/myself"), /email and API token do not match/);
+  await assert.rejects(c.get("/rest/api/3/myself"), /email and API token do not match/);
+  assert.equal(g.calls.filter(x => x.url.includes("tenant_info")).length, 1);
+});
+
 test("getAllPages follows startAt until isLast", async () => {
   const f = fakeFetch(
     { status: 200, json: { values: [{ key: "A" }, { key: "B" }], isLast: false } },

@@ -36,6 +36,9 @@ pages consistent with it: sober, light/dark tokens, no frameworks.
   Users page ("Jira tokens" under each user), and a user can have **several** (different sites
   or projects). Table `jira_connections`, encrypted with AES-256-GCM using `TOKEN_KEY` in `.env`
   (`npm run make-key`), never sent back to the browser, Test button reads only `/myself`.
+  Both normal and **scoped** tokens work (user's request 2026-12-04): the client tries the site address, and on a 401 looks
+  up the cloudId (public `/_edge/tenant_info`, no login) and retries once via `api.atlassian.com/ex/jira/<cloudId>`.
+  A scoped token needs the scopes `read:jira-work` and `read:jira-user`.
   Users do not enter tokens themselves (not asked for). The read-only sync (step 6d) uses them.
 - **Roles:** admin sees everything; user sees only tickets their "Jira person" (linked on the
   Users page) **worked on**: assigned now or before, logged time, or changed the status
