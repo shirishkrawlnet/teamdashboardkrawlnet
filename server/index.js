@@ -10,6 +10,8 @@ const { adminRoutes } = require("./admin-routes");
 const { jiraConnectionRoutes } = require("./jira-connections");
 const { createSyncer } = require("./jira/sync");
 const { getTimeline, timelinePeople } = require("./timeline");
+const { getIdleReport } = require("./idle");
+const { getSettings } = require("./settings");
 
 const PUBLIC = path.join(__dirname, "..", "public");
 const page = name => (req, res) => res.sendFile(path.join(PUBLIC, name));
@@ -65,6 +67,21 @@ function createApp(conn, { jiraLinkBase = null, sessionHours = 12, secureCookie 
     res.json({ ...await getTimeline(conn, member, { days }), people });
   }));
 
+  // Idle time tab: hours logged against a normal working day, per person and weekday, for one week.
+  // ?week=0 is this week, -1 last week (back to -50). An admin sees every registered person (hidden ones left out),
+  // or one person with ?as=; a user always gets only their own row.
+  app.get("/api/idle", auth.requireUser, ah(async (req, res) => {
+    const week = Math.min(0, Math.max(-50, parseInt(req.query.week, 10) || 0));
+    const isAdmin = req.user.role === "admin";
+    const viewAs = isAdmin && typeof req.query.as === "string" && req.query.as.trim() ? req.query.as.trim() : null;
+    let members;
+    if (!isAdmin) members = req.user.member ? [{ name: req.user.member }] : [];
+    else if (viewAs) members = [{ name: viewAs }];
+    else members = (await timelinePeople(conn)).filter(p => !p.hidden);
+    const { workHours } = await getSettings(conn);
+    res.json(await getIdleReport(conn, members, { weekOffset: week, hoursPerDay: workHours }));
+  }));
+
   app.use("/api", (req, res) => res.status(404).json({ error: "Not found" }));
 
   // Pages: only the login page is open to everyone
@@ -77,6 +94,7 @@ function createApp(conn, { jiraLinkBase = null, sessionHours = 12, secureCookie 
   app.get("/app.css", page("app.css"));
   app.get("/csv-trim.js", page("csv-trim.js"));
   app.get("/timeline.js", page("timeline.js"));
+  app.get("/idle.js", page("idle.js"));
 
   app.use((err, req, res, next) => {
     console.error(err);

@@ -25,6 +25,7 @@ in Jira, and the tests in `test/jira-client.test.js` must always pass.
 | M3. MongoDB repo | `server/repo/mongodb.js` with the same methods; the same tests run on both databases | `npm test` and `npm run test:mongo` both pass | Done |
 | M4. Migrate data | `npm run migrate-to-mongo` copies the SQLite data into MongoDB and compares counts (refuses to overwrite unless `--replace`) | Counts match | Done (tested on a temporary MongoDB; not yet run on the company server) |
 | M5. Switch over | MongoDB becomes the default; docs updated; SQLite code removed | App runs on MongoDB | Part 1 done: MongoDB is the default, tested on a local MongoDB (user OK 2026-12-04). Part 2 (remove SQLite code) waits for the company-server copy |
+| 6e. Idle time tab | Third dashboard tab: per person and weekday (Mon to Fri) hours logged vs a working day (Settings, 8h), idle hours, and whether a ticket was in progress; week total and week picker | Open the Idle time tab; try last week | Done |
 | 7. Harden + deploy | Security, backups, README | Runs on a server for the team | To do |
 
 ## Step 6d checklist: Jira history sync

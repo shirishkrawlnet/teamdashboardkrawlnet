@@ -1,9 +1,9 @@
 // Dashboard settings an admin can change on the Settings page (stored through the repo).
-const DEFAULTS = { staleDays: 3, wipLimit: 4, days: 14, syncMinutes: 30, syncDays: 90 };
-const LIMITS = { staleDays: [1, 60], wipLimit: [1, 50], days: [1, 365], syncMinutes: [0, 1440], syncDays: [7, 365] };
+const DEFAULTS = { staleDays: 3, wipLimit: 4, days: 14, syncMinutes: 30, syncDays: 90, workHours: 8 };
+const LIMITS = { staleDays: [1, 60], wipLimit: [1, 50], days: [1, 365], syncMinutes: [0, 1440], syncDays: [7, 365], workHours: [1, 24] };
 const LABELS = {
   staleDays: "Stale after (days)", wipLimit: "WIP limit (active tickets)", days: "Dashboard period (days)",
-  syncMinutes: "Jira sync every (minutes, 0 = off)", syncDays: "Jira history: days back on first sync",
+  syncMinutes: "Jira sync every (minutes, 0 = off)", syncDays: "Jira history: days back on first sync", workHours: "Working day (hours, for idle time)",
 };
 
 class SettingsError extends Error {}

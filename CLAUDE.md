@@ -86,6 +86,11 @@ pages consistent with it: sober, light/dark tokens, no frameworks.
   Same key from another site is skipped (full site+key identity not done). Timer every
   `syncMinutes` (Settings, 0 = off). Done (user OK 2026-11-05); the user ran it against the
   real Jira (zyte.atlassian.net) successfully.
+- Step 6e (user request 2026-12-04): **Idle time** tab (`server/idle.js`, `public/idle.js`, `/api/idle?week=0|-1..-50`). Option C chosen:
+  logged hours per weekday vs a working day (setting `workHours`, default 8) plus "had an active ticket" (In Progress / Code Review / In QA,
+  assigned to them, from history; CSV tickets have no history so never count). Day kinds: full / partial / unlogged / none. Today and future
+  days are not added to totals. Admin sees registered, non-hidden people (or `?as=`); a user only their own row. It is an estimate: people who
+  do not log time look idle; leave and holidays are not known.
 - Next: step 7 (harden + deploy).
 
 ## Known issues to raise or fix next (user has not decided yet)
